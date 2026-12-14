@@ -8,6 +8,7 @@ const { URL } = require('url');
 const RunflowInsights = require('./public/js/athlete-insights.js');
 const RunflowWalkLoad = require('./public/js/walk-load.js');
 const RunflowFormMetrics = require('./public/js/form-metrics.js');
+const RunflowOwnForm = require('./public/js/own-form.js');
 const LoadScale = require('./public/js/load-scale.js');
 const RunflowWeekShare = require('./public/js/week-share.js');
 const RunflowTraining = require('./public/js/coach-training-model.js');
@@ -4150,6 +4151,48 @@ async function walkLoadFor(athleteId, oldest, newest, force = false) {
 
 
 
+// Aptitud, fatiga y forma «según RunFlow» (public/js/own-form.js): la de Intervals + la carga que Intervals no ve
+// (manuales, sesiones sin reloj, carga 0 estimada por RunFlow y paseos por pasos). Se calcula al vuelo, sin guardar nada.
+const ownFormCache = new Map();
+const OWN_FORM_CACHE_MS = 10 * 60 * 1000;
+const DAILY_CHECKIN_PREFIX = 'RUNFLOW_DAILY_CHECKIN:';
+
+async function dailyCheckins(athleteId, oldest) {
+  const rows = DEMO_MODE
+    ? (demo.manual_logs || []).filter(item => item.athlete_id === athleteId && !item.workout_id)
+    : await prodRows('manual_session_logs', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_id=is.null&created_at=gte.${addDays(oldest, -2)}T00:00:00Z&select=id,comment,created_at&order=created_at.asc&limit=1000`).catch(() => []);
+  const out = [];
+  for (const row of rows || []) {
+    const text = String(row.comment || '');
+    if (!text.startsWith(DAILY_CHECKIN_PREFIX)) continue;
+    try { const p = JSON.parse(text.slice(DAILY_CHECKIN_PREFIX.length)); if (p && validDate(p.date) && p.date >= oldest) out.push({ date: p.date, recovery: p.recovery_score }); } catch { /* ignorar */ }
+  }
+  return out;
+}
+
+async function athleteOwnForm(athleteId, days = 56, force = false) {
+  const span = Math.max(14, Math.min(400, Number(days) || 56));
+  const key = `${athleteId}:${span}`;
+  const cached = ownFormCache.get(key);
+  if (!force && cached && Date.now() - cached.at < OWN_FORM_CACHE_MS) return cached.value;
+  const today = localDateInTimeZone();
+  const oldest = addDays(today, -span + 1);
+  const from = addDays(oldest, -RunflowOwnForm.RULE.historyDays);
+  const [weeks, activities, walks, rows, checkins] = await Promise.all([
+    listCalendarWeeks(athleteId, addDays(from, -6), today).catch(() => []),
+    listStoredActivities(athleteId, from, today).catch(() => []),
+    walkLoadFor(athleteId, from, today, force).catch(() => ({ days: [] })),
+    listRecoveryRows(athleteId, oldest, today).catch(() => []),
+    dailyCheckins(athleteId, oldest),
+  ]);
+  const records = RunflowTraining.records({ athlete: {}, weeks }).filter(r => r.date && r.date >= from && r.date <= today);
+  const extras = RunflowOwnForm.extraLoads({ records, activities, walkDays: walks.days || [] });
+  const value = { ...RunflowOwnForm.computeOwnForm({ intervalsRows: rows, extras, checkins, oldest, newest: today }), oldest, newest: today, has_steps: Boolean(walks.has_steps) };
+  ownFormCache.set(key, { at: Date.now(), value });
+  if (ownFormCache.size > 200) ownFormCache.delete(ownFormCache.keys().next().value);
+  return value;
+}
+
 // Forma automática (public/js/form-metrics.js): ritmo a pulso fijo, umbral estimado y estimación de 5K/10K/media.
 const formCache = new Map();
 const FORM_CACHE_MS = 20 * 60 * 1000;
@@ -5745,6 +5788,13 @@ async function api(req, res, url) {
     await ensureCoachAccess(session, athleteId);
     const { oldest, newest } = dateRangeParams(url, 27);
     return sendJson(res, 200, await walkLoadFor(athleteId, oldest, newest, url.searchParams.get('sync') === '1'));
+  }
+
+  const ownFormMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/own-form$/);
+  if (ownFormMatch && method === 'GET') {
+    const athleteId = ownFormMatch[1];
+    await ensureCoachAccess(session, athleteId);
+    return sendJson(res, 200, await athleteOwnForm(athleteId, url.searchParams.get('days'), url.searchParams.get('sync') === '1'));
   }
 
   const formMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/form$/);

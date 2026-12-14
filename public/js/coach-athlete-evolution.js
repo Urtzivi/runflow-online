@@ -141,6 +141,7 @@
     loadReviewStates(ui.data);
     loadWalks(ui.data, sync);
     loadForm(ui.data, sync);
+    loadOwnForm(ui.data, sync);
   }
 
   // Paseos no registrados estimados con los pasos del reloj (Intervals). Llegan después para no frenar la vista.
@@ -152,6 +153,17 @@
       applyWalks(data);
       if (isActive()) render();
     } catch { /* sin pasos: la vista sigue igual */ }
+  }
+
+  // Aptitud, fatiga y forma «según RunFlow» (public/js/own-form.js en el servidor): la de Intervals + lo que Intervals no ve.
+  async function loadOwnForm(data, sync) {
+    try {
+      const days = Math.max(28, ui.weeks * 7);
+      const own = await api(`/api/coach/athletes/${encodeURIComponent(data.athleteId)}/own-form?days=${days}${sync ? '&sync=1' : ''}`);
+      if (ui.data !== data) return;
+      data.ownForm = own;
+      if (isActive()) render();
+    } catch (error) { if (ui.data === data) { data.ownForm = { error: error.message }; if (isActive()) render(); } }
   }
 
   // Forma automática (public/js/form-metrics.js en el servidor): llega después para no frenar la vista.
@@ -395,6 +407,7 @@
       ${athleteStrip(data)}
       <div class="evo-grid evo-kpis">${kpis(data)}</div>
       <section class="evo-card evo-form-card">${formCard(data)}</section>
+      <section class="evo-card evo-own-card">${ownFormCard(data)}</section>
       <div class="evo-grid evo-row2">
         <section class="evo-card"><div class="evo-card-head"><div><h3>Últimas semanas</h3><p class="evo-sub">Carga planificada frente a realizada y evolución de la aptitud</p></div>
           <div class="evo-legend"><span><i style="background:#dfe3db"></i>Planificada</span><span><i style="background:var(--v8-lime)"></i>Realizada</span>${data.walks?.walk_days ? '<span><i class="evo-walk-swatch"></i>Paseos (estimado)</span>' : ''}<span><i class="line"></i>Aptitud</span></div></div>
@@ -422,7 +435,7 @@
       if (nav) nav.click(); else window.switchView('activities');
     });
     root.querySelector('[data-evo-accept]')?.addEventListener('click', event => acceptThreshold(event.currentTarget));
-    drawGauge(data); drawWeeksChart(data); drawReadiness(data); drawSparks(data); drawFormSpark(data); drawThresholdChart(data);
+    drawGauge(data); drawWeeksChart(data); drawReadiness(data); drawSparks(data); drawFormSpark(data); drawThresholdChart(data); drawOwnFormChart(data);
     renderSessions(); renderWeekDetail();
   }
 
@@ -531,6 +544,78 @@
     return { score, label, explanation, date: s?.snapshot_date || m.metric_date || null };
   }
 
+  // ---------- Aptitud · Fatiga · Forma según RunFlow ----------
+  const STATE_CLASS = { fresco: 'up', normal: 'mid', cargado: 'down' };
+  const OWN_KIND = { manual: 'Apuntada a mano en RunFlow', estimated: 'Sin carga en Intervals (estimada por RunFlow)', walk: 'Paseo estimado por pasos' };
+  function ownMini(data) {
+    const L = data.ownForm?.latest; if (!L || !L.runflow) return '';
+    return `<p class="evo-note evo-own-mini">Según RunFlow: <b>${fmtNum(L.runflow.fitness)}</b> · <b>${fmtNum(L.runflow.fatigue)}</b> · <b class="${STATE_CLASS[L.runflow.state] || ''}">${signed(Math.round(L.runflow.form)) || '0'}</b></p>`;
+  }
+  function ownTriplet(title, tag, v, note, strong) {
+    return `<div class="evo-own-src${strong ? ' rf' : ''}"><div class="evo-own-src-head"><b>${title}</b><span class="evo-pill n">${tag}</span></div>
+      <div class="evo-triplet"><div><b>${fmtNum(v.fitness)}</b><span>Aptitud</span></div><div><b>${fmtNum(v.fatigue)}</b><span>Fatiga</span></div><div><b class="${STATE_CLASS[v.state] || ''}">${signed(Math.round(v.form)) || '0'}</b><span>Forma · ${esc(v.state || '—')}</span></div></div>
+      <p class="evo-note">${note}</p></div>`;
+  }
+  function ownFormCard(data) {
+    const own = data.ownForm;
+    const head = `<div class="evo-card-head"><div><h3>Aptitud, fatiga y forma: Intervals y RunFlow</h3><p class="evo-sub">Misma fórmula (aptitud = 6 semanas, fatiga = 7 días, forma = aptitud − fatiga). RunFlow suma lo que Intervals no ve.</p></div>
+      <div class="evo-legend"><span><i class="line"></i>RunFlow</span><span><i class="line dash"></i>Intervals</span><span><i class="dot" style="background:#7A5BB5"></i>a mano / sin reloj</span><span><i class="dot" style="background:#5FA58C"></i>paseo</span></div></div>`;
+    if (!own) return `${head}<p class="evo-note">Calculando…</p>`;
+    if (own.error) return `${head}<p class="evo-note">No se ha podido calcular: ${esc(own.error)}</p>`;
+    const L = own.latest;
+    if (!L) return `${head}<p class="evo-note">Sin datos de Intervals.icu todavía.</p>`;
+    const since14 = addDays(data.now, -13);
+    const recent = (own.extras || []).filter(e => e.date >= since14).sort((a, b) => b.date.localeCompare(a.date));
+    const extraTable = recent.length ? `<div class="evo-own-why"><b>Qué suma RunFlow que Intervals no ve (últimos 14 días)</b><table>${recent.map(e => `<tr><td>${esc(dayDate(e.date))}</td><td>${esc(e.kind === 'walk' ? `Paseo sin registrar${num(e.steps) ? ` (${fmtSteps(e.steps)} pasos)` : ''}` : e.name || e.sport || 'Sesión')}</td><td><small>${esc(OWN_KIND[e.kind] || '')}</small></td><td class="n"><b>+${fmtNum(Math.round(e.load))}</b></td></tr>`).join('')}</table></div>`
+      : '<p class="evo-note">En los últimos 14 días RunFlow no ha visto carga que Intervals no tenga: las dos coinciden.</p>';
+    const weeks = (own.weeks || []).slice().reverse();
+    const mark = m => m === null ? '' : m ? ' <span class="evo-own-ok" title="Encaja con cómo se sintió">✓</span>' : '';
+    const st = (v, s) => `<b class="${STATE_CLASS[s] || ''}">${signed(Math.round(v)) || '0'}</b> <small>${esc(s || '')}</small>`;
+    const sc = own.score || {};
+    const scoreText = sc.weeks ? `En ${sc.weeks} ${sc.weeks === 1 ? 'semana' : 'semanas'} con chequeo diario, la forma de RunFlow encaja con cómo se sintió en <b>${sc.runflow}</b> y la de Intervals en <b>${sc.intervals}</b>.` : 'Cuando el atleta haga su chequeo diario, aquí se verá cuál de las dos encaja mejor con cómo se siente.';
+    const weekTable = `<div class="evo-table-wrap"><table class="evo-own-weeks"><thead><tr><th>Semana</th><th class="n">Extra RunFlow</th><th>Forma Intervals</th><th>Forma RunFlow</th><th>Cómo se sintió <small>(chequeo 1-5)</small></th></tr></thead><tbody>
+      ${weeks.map(w => `<tr><td>${esc(shortDate(w.start))}</td><td class="n">${w.extra_load ? `+${fmtNum(Math.round(w.extra_load))}` : '—'}</td><td>${st(w.intervals_form, w.intervals_state)}${mark(w.intervals_match)}</td><td>${st(w.runflow_form, w.runflow_state)}${mark(w.runflow_match)}</td><td>${w.feel !== null ? `${fmtNum(w.feel, 1)} <small>${esc(w.feel_state)} · ${w.feel_days} d</small>` : '<small>sin chequeo</small>'}</td></tr>`).join('')}
+    </tbody></table></div><p class="evo-note">${scoreText} Cortes: forma por encima de +5 = fresco, entre −10 y +5 = normal, por debajo de −10 = cargado; chequeo 1-2 = cargado, 3 = normal, 4-5 = fresco.</p>`;
+    return `${head}
+      <div class="evo-own-grid">
+        ${ownTriplet('Según Intervals.icu', 'como hasta ahora', L.intervals, 'Solo cuenta lo que llega con reloj a Intervals.', false)}
+        ${ownTriplet('Según RunFlow', 'nuevo', L.runflow, 'Lo de Intervals + actividades apuntadas a mano, sesiones hechas sin reloj, sesiones sin carga en Intervals y paseos estimados por pasos.', true)}
+      </div>
+      <svg id="evoOwnChart" class="evo-chart" height="190" role="img" aria-label="Forma diaria según Intervals y según RunFlow"></svg>
+      ${extraTable}
+      ${weekTable}`;
+  }
+  function drawOwnFormChart(data) {
+    const svg = byId('evoOwnChart'); const own = data.ownForm; if (!svg || !own || !own.days) return;
+    const days = own.days.filter(d => d.intervals);
+    svg.replaceChildren(); if (days.length < 2) return;
+    const W = widthOf(svg), H = 190, pl = 30, pr = 92, pt = 10, pb = 22, iw = W - pl - pr, ih = H - pt - pb;
+    const vals = days.flatMap(d => [d.intervals.form, d.runflow.form]);
+    const lo = Math.min(-15, Math.floor(Math.min(...vals) / 5) * 5), hi = Math.max(15, Math.ceil(Math.max(...vals) / 5) * 5);
+    const x = i => pl + i * iw / (days.length - 1), y = v => pt + (hi - v) * ih / (hi - lo);
+    el('rect', { x: pl, y: y(hi), width: iw, height: y(5) - y(hi), fill: '#eef7de' }, svg);
+    el('rect', { x: pl, y: y(-10), width: iw, height: y(lo) - y(-10), fill: '#fbefd5' }, svg);
+    for (let v = lo; v <= hi; v += 5) { el('line', { x1: pl, x2: pl + iw, y1: y(v), y2: y(v), stroke: v === 0 ? '#cfd4cb' : '#e6e9e3' }, svg); el('text', { x: pl - 5, y: y(v) + 3, 'text-anchor': 'end', 'font-size': 9, fill: '#9aa19a' }, svg, v > 0 ? `+${v}` : String(v)); }
+    el('text', { x: pl + iw - 4, y: y(hi) + 11, 'text-anchor': 'end', 'font-size': 9, fill: '#4d7a1a', 'font-weight': 800 }, svg, 'Fresco');
+    el('text', { x: pl + iw - 4, y: y(lo) - 4, 'text-anchor': 'end', 'font-size': 9, fill: '#a9741a', 'font-weight': 800 }, svg, 'Cargado');
+    days.forEach((d, i) => { if (new Date(`${d.date}T12:00:00`).getDay() === 1) el('text', { x: x(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 9, fill: '#858c86' }, svg, shortDate(d.date)); });
+    const line = key => days.map((d, i) => `${x(i).toFixed(1)},${y(d[key].form).toFixed(1)}`).join(' ');
+    el('polyline', { points: line('intervals'), fill: 'none', stroke: '#9aa39c', 'stroke-width': 2, 'stroke-dasharray': '5 4' }, svg);
+    el('polyline', { points: line('runflow'), fill: 'none', stroke: '#181d19', 'stroke-width': 2.4 }, svg);
+    const kindsByDate = new Map(); (own.extras || []).forEach(e => kindsByDate.set(e.date, [...(kindsByDate.get(e.date) || []), e]));
+    days.forEach((d, i) => {
+      const list = kindsByDate.get(d.date); if (!list) return;
+      const c = el('circle', { cx: x(i), cy: y(d.runflow.form), r: 4, fill: list.every(e => e.kind === 'walk') ? '#5FA58C' : '#7A5BB5', stroke: '#fff', 'stroke-width': 1.5 }, svg);
+      el('title', {}, c, `${dayDate(d.date)}: +${Math.round(list.reduce((s, e) => s + e.load, 0))} que Intervals no ve (${list.map(e => e.kind === 'walk' ? 'paseo' : e.name || e.sport).join(', ')})`);
+    });
+    days.forEach((d, i) => { const hit = el('rect', { x: x(i) - iw / days.length / 2, y: pt, width: iw / days.length, height: ih, fill: 'transparent' }, svg); el('title', {}, hit, `${dayDate(d.date)} · forma Intervals ${signed(Math.round(d.intervals.form)) || '0'} · RunFlow ${signed(Math.round(d.runflow.form)) || '0'}`); });
+    const last = days[days.length - 1];
+    let yi = y(last.intervals.form) + 3, yr = y(last.runflow.form) + 3;
+    if (Math.abs(yi - yr) < 12) { if (yr >= yi) yr = yi + 12; else yi = yr + 12; }
+    el('text', { x: pl + iw + 6, y: yi, 'font-size': 10, fill: '#7a847d', 'font-weight': 700 }, svg, `Intervals ${signed(Math.round(last.intervals.form)) || '0'}`);
+    el('text', { x: pl + iw + 6, y: yr, 'font-size': 10, fill: '#181d19', 'font-weight': 800 }, svg, `RunFlow ${signed(Math.round(last.runflow.form)) || '0'}`);
+  }
+
   function kpis(data) {
     const r = readinessInfo(data), md = data.model;
     const log = md.lastLog;
@@ -548,7 +633,7 @@
       </section>
       <section class="evo-card evo-kpi"><p class="evo-eyebrow">Aptitud · Fatiga · Forma</p>
         ${w ? `<div class="evo-triplet"><div><b>${fmtNum(num(w.fitness))}</b><span>Aptitud</span></div><div><b>${fmtNum(num(w.fatigue))}</b><span>Fatiga</span></div><div><b class="${form < -20 ? 'down' : form < -5 ? 'mid' : 'up'}">${signed(Math.round(form)) || '0'}</b><span>Forma</span></div></div>
-        <p class="evo-note">${md.fitnessChange28 !== null ? `<span class="${md.fitnessChange28 >= 0 ? 'up' : 'down'}">${signed(md.fitnessChange28, 0)}</span> de aptitud en 28 días` : 'Tendencia en construcción'}</p>` : '<p class="evo-note">Sin datos de Intervals.icu todavía.</p>'}
+        ${ownMini(data)}<p class="evo-note">${md.fitnessChange28 !== null ? `<span class="${md.fitnessChange28 >= 0 ? 'up' : 'down'}">${signed(md.fitnessChange28, 0)}</span> de aptitud en 28 días` : 'Tendencia en construcción'}</p>` : '<p class="evo-note">Sin datos de Intervals.icu todavía.</p>'}
       </section>
       <section class="evo-card evo-kpi"><p class="evo-eyebrow">Carga esta semana</p>
         <div class="evo-val">${fmtNum(tw ? Math.round(tw.doneLoad) : null)} <small>/ ${fmtNum(tw ? Math.round(tw.plannedLoad) : null)} plan.</small></div>
