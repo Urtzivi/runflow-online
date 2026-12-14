@@ -6,7 +6,9 @@
 //   - workouts.planned_load (y las plantillas de sesiones),
 //   - training_weeks.target_load (se escala igual que sus sesiones; sin sesiones, con sus horas),
 //   - mesocycles.planned_load (con sus horas),
-//   - actividades creadas por RunFlow a partir del feedback (runflow-feedback-*), con su RPE.
+//   - actividades creadas por RunFlow a partir del feedback (runflow-feedback-*), con su RPE,
+//   - fuerza sin reloj (runflow-feedback-* y runflow-manual-*) con RPE: se recalcula siempre con la regla única
+//     (minutos y RPE), que da siempre lo mismo, así que repetirlo tampoco cambia nada.
 // Solo toca valores de 1,9 o más por minuto, que no pueden ser de Intervals, así que repetirlo no cambia nada.
 // Se desactiva con RUNFLOW_LOAD_SCALE_MIGRATION=off.
 
@@ -76,6 +78,13 @@ function plan({ workouts = [], weeks = [], mesocycles = [], templates = [], acti
   }
   for (const a of activities) {
     const load = Number(a.load), minutes = Number(a.duration_sec) / 60;
+    // Fuerza sin reloj (apuntada a mano o marcada desde el plan) con RPE: siempre la regla única.
+    const strengthRpe = Number(a.raw_summary?.rpe);
+    if (LoadScale.isStrength(a.sport) && strengthRpe > 0 && minutes > 0) {
+      const to = LoadScale.fromRpe(minutes, strengthRpe, 'Strength');
+      if (to && to !== load) out.activities.push({ id: a.id, from: load, to });
+      continue;
+    }
     if (!LoadScale.looksLikeSrpe(load, minutes)) continue;
     const rpe = Number(a.raw_summary?.rpe);
     const to = rpe > 0 ? LoadScale.fromRpe(minutes, rpe, a.sport) : Math.round(LoadScale.toIntervals(load, minutes, a.sport));
@@ -85,13 +94,15 @@ function plan({ workouts = [], weeks = [], mesocycles = [], templates = [], acti
 }
 
 async function migrate() {
-  const [workouts, weeks, mesocycles, templates, activities] = await Promise.all([
+  const [workouts, weeks, mesocycles, templates, feedbackActivities, manualActivities] = await Promise.all([
     all('workouts', 'id,training_week_id,planned_load,planned_duration_min,sport,is_strength', 'planned_load=gt.0'),
     all('training_weeks', 'id,target_load,planned_hours', 'target_load=gt.0'),
     all('mesocycles', 'id,planned_load,planned_hours', 'planned_load=gt.0').catch(() => []),
     all('workout_templates', 'id,template_data').catch(() => []),
     all('activities', 'id,load,duration_sec,sport,raw_summary', 'intervals_activity_id=like.runflow-feedback-*&load=gt.0').catch(() => []),
+    all('activities', 'id,load,duration_sec,sport,raw_summary', 'intervals_activity_id=like.runflow-manual-*&load=gt.0').catch(() => []),
   ]);
+  const activities = [...feedbackActivities, ...manualActivities];
   const changes = plan({ workouts, weeks, mesocycles, templates, activities });
   for (const c of changes.workouts) await patch('workouts', c.id, { planned_load: c.to });
   for (const c of changes.weeks) await patch('training_weeks', c.id, { target_load: c.to });
