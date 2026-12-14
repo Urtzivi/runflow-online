@@ -49,6 +49,19 @@
     return end > afternoon ? end : afternoon;
   }
 
+  function todayIso() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  function addDays(iso, n) { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  // Próximos huecos para recordar algo pendiente: hoy 19:00 y mañana 13:00 y 19:00 (solo los que aún no han pasado, máx. 3).
+  function catchUpSlots(now) {
+    const today = todayIso(), tomorrow = addDays(today, 1);
+    return [timeOn(today, '19:00'), timeOn(tomorrow, '13:00'), timeOn(tomorrow, '19:00')].filter(at => at > new Date(now.getTime() + 5 * 60000)).slice(0, 3);
+  }
+  function lateTitle(item) {
+    const when = new Intl.DateTimeFormat('es-ES', { weekday: 'long' }).format(new Date(`${item.date}T12:00:00`));
+    if (item.kind === 'match') return `Partido del ${when}${item.rival ? ` vs ${item.rival}` : ''}: aún sin valorar`;
+    return `${item.kind === 'strength' ? 'Fuerza' : 'Entreno'} del ${when}: aún sin valorar`;
+  }
+
   async function ensurePermission(LocalNotifications) {
     try {
       const current = await LocalNotifications.checkPermissions();
@@ -68,17 +81,19 @@
     if (window.RunFlowNotificationOwner && !(await window.RunFlowNotificationOwner.ensure())) return;
     if (!(await ensurePermission(LocalNotifications))) return;
     const now = new Date();
-    const notifications = week.days.flatMap(day => day.items || [])
-      .filter(item => KINDS.includes(item.kind) && !item.rating && item.key && item.date)
-      .map(item => ({ item, at: reminderAt(item) }))
-      .filter(({ at }) => at > now)
-      .map(({ item, at }) => ({
-        id: notificationId(item.key),
-        title: COPY[item.kind].title,
-        body: item.title && item.kind !== 'football_training' ? `${item.title}. ${COPY[item.kind].body}` : COPY[item.kind].body,
-        schedule: { at, allowWhileIdle: true },
-        extra: { runflow_action: ACTION, key: item.key, kind: item.kind, day: item.date },
-      }));
+    const items = week.days.flatMap(day => day.items || []).filter(item => KINDS.includes(item.kind) && !item.rating && item.key && item.date);
+    const notification = (item, at, n = '') => ({
+      id: notificationId(item.key + n),
+      title: COPY[item.kind].title,
+      body: item.title && (item.kind !== 'football_training' || item.late) ? `${item.title}. ${COPY[item.kind].body}` : COPY[item.kind].body,
+      schedule: { at, allowWhileIdle: true },
+      extra: { runflow_action: ACTION, key: item.key, kind: item.kind, day: item.date },
+    });
+    const notifications = items.map(item => ({ item, at: reminderAt(item) })).filter(({ at }) => at > now).map(({ item, at }) => notification(item, at));
+    // Lo que ya pasó y sigue sin valorar (hasta 7 días): se recuerda en los próximos huecos (hoy 19:00, mañana 13:00 y 19:00).
+    const late = items.filter(item => item.pending && reminderAt(item) <= now && item.date >= addDays(todayIso(), -7));
+    const slots = catchUpSlots(now);
+    late.slice(0, 2).forEach((item, i) => slots.forEach((at, j) => notifications.push(notification({ ...item, title: lateTitle(item), late: true }, new Date(at.getTime() + i * 60000), `|late${j}`))));
     try {
       // Se cancelan los avisos anteriores de valoración (sesiones movidas, canceladas o ya valoradas) y se vuelven a crear.
       const pending = await LocalNotifications.getPending();
@@ -96,6 +111,12 @@
     try {
       await LocalNotifications.addListener('localNotificationActionPerformed', event => {
         const extra = event?.notification?.extra;
+        if (extra?.runflow_action === 'questionnaire_reminder') {
+          // Aviso de cuestionario pendiente (runflow-questionnaire-athlete.js): un solo listener para todos los avisos de fútbol.
+          try { sessionStorage.setItem('rf_open_questionnaire', String(extra.questionnaire_id || '')); } catch {}
+          setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-questionnaire', { detail: { id: extra.questionnaire_id } })), 250);
+          return;
+        }
         if (extra?.runflow_action !== ACTION) return;
         setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-football-rate', { detail: { key: extra.key, kind: extra.kind } })), 250);
       });
