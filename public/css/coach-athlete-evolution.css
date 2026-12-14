@@ -134,3 +134,24 @@
 .evo-ph-races>div{display:flex;flex-direction:column}.evo-ph-races b{font-size:17px;margin:1px 0}
 .evo-ph small span{font-size:inherit;text-transform:none;letter-spacing:normal}
 .evo-ph small span.up{color:var(--v8-lime-dark,#638e16)}.evo-ph small span.down{color:var(--evo-bad)}.evo-ph small span.mid{color:var(--evo-warn)}
+
+/* Aptitud · Fatiga · Forma según Intervals y según RunFlow */
+.evo-own-card{margin-bottom:14px}
+.evo-own-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px}
+.evo-own-src{border:1px solid var(--v8-line,#dde1da);border-radius:14px;padding:12px 13px;background:#fff}
+.evo-own-src.rf{border:2px solid #181d19}
+.evo-own-src-head{display:flex;justify-content:space-between;align-items:center;font-size:13px}
+.evo-own-src .evo-triplet div{background:#f6f7f3}
+.evo-own-mini{margin-top:6px}.evo-own-mini b{font-weight:800}
+.evo-legend i.line.dash{background:repeating-linear-gradient(90deg,#9aa39c 0 5px,transparent 5px 8px)}
+.evo-legend i.dot{border-radius:50%}
+.evo-own-why{margin-top:10px;background:#f3f4ef;border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.45}
+.evo-own-why table{width:100%;border-collapse:collapse;margin-top:6px}
+.evo-own-why td{padding:5px 6px;border-bottom:1px solid #e3e6de;white-space:normal}
+.evo-own-why td.n{text-align:right}
+.evo-own-why small{color:var(--v8-muted,#7b827c)}
+.evo-own-weeks{margin-top:10px;width:100%;font-size:12px}
+.evo-own-weeks small{color:var(--v8-muted,#7b827c);font-weight:600}
+.evo-own-weeks td.n,.evo-own-weeks th.n{text-align:right}
+.evo-own-ok{display:inline-block;background:#edf6dc;color:var(--v8-lime-dark,#638e16);border-radius:999px;padding:0 6px;font-weight:800}
+@media(max-width:720px){.evo-own-grid{grid-template-columns:1fr}}
