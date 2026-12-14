@@ -8,7 +8,9 @@ test('la regla se parece a lo que da Intervals', () => {
   assert.ok(Math.abs(LS.fromRpe(45, 3, 'Run') - 40) <= 4, 'rodaje suave 45 min ≈ 40');
   assert.equal(LS.fromRpe(60, 9, 'Run'), Math.round(0.98 * 0.98 * 100), '1 h casi al umbral ≈ 96');
   const gym = LS.fromRpe(60, 5, 'Strength');
-  assert.ok(gym >= 40 && gym <= 50, `fuerza ligera 60 min entre 40 y 50 (${gym})`);
+  assert.ok(gym >= 30 && gym <= 36, `fuerza ligera 60 min entre 30 y 36 (${gym})`);
+  const hard = LS.fromRpe(60, 8, 'Strength');
+  assert.ok(hard >= 42 && hard <= 46, `fuerza dura 60 min ronda 45 (${hard})`);
 });
 
 test('una carga sRPE se convierte y una de Intervals se deja igual', () => {
@@ -51,4 +53,22 @@ test('fuerza hecha sin reloj: carga con sus minutos y su RPE', () => {
   const rows = T.records({ athlete: {}, weeks });
   assert.equal(rows[0].load, LS.fromRpe(60, 5, 'Strength'));
   assert.equal(Math.round(rows[1].load), Math.round(LS.toIntervals(300, 60, 'Strength') / 2));
+});
+
+test('fuerza sin reloj: misma carga apuntada a mano o desde el plan, sin hundirse', () => {
+  const acts = [
+    { id: 'm1', sport: 'strength', duration_sec: 3600, load: 42, raw_summary: { rpe: 7 } },
+    { id: 'm2', sport: 'strength', duration_sec: 3600, load: 28, raw_summary: { rpe: 8 } },
+    { id: 'm3', sport: 'strength', duration_sec: 3600, load: 24, raw_summary: { rpe: 8 } },
+    { id: 'f1', sport: 'Strength', duration_sec: 3600, load: 62, raw_summary: { rpe: 8 } },
+    { id: 'r1', sport: 'Run', duration_sec: 2700, load: 38, raw_summary: { rpe: 3 } },
+  ];
+  const out = plan({ activities: acts });
+  const to = Object.fromEntries(out.activities.map(c => [c.id, c.to]));
+  assert.equal(to.m1, LS.fromRpe(60, 7, 'Strength'));
+  assert.equal(to.m2, to.m3);
+  assert.equal(to.m2, to.f1);
+  assert.equal(to.r1, undefined, 'un rodaje en escala Intervals no se toca');
+  const again = plan({ activities: acts.map(a => ({ ...a, load: to[a.id] ?? a.load })) });
+  assert.equal(again.activities.length, 0, 'repetirlo no cambia nada');
 });

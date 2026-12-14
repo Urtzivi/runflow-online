@@ -54,6 +54,7 @@ async function externalStrengthSync(athleteId,body){
 }
 
 async function athleteLoadEstimate(athleteId,sport,duration,rpe,plannedLoad=0,plannedDuration=0){
+  if(sport==='strength'&&rpe>0)return{load:LoadScale.fromRpe(duration,rpe,'Strength'),source:'strength_rpe_intervals_scale',confidence:'medium'};
   const acts=await sb('activities',`athlete_id=eq.${encodeURIComponent(athleteId)}&load=gt.0&select=load,duration_sec,sport&order=activity_date.desc&limit=100`).catch(()=>[]);
   const pm=acts.filter(a=>sportKey(a.sport)===sport&&Number(a.duration_sec)>0).map(a=>Number(a.load)/(Number(a.duration_sec)/60)).filter(x=>Number.isFinite(x)&&x>0);
   if(pm.length>=3){const base=pctl(pm,.25),factor=Math.min(1.05,Math.max(.6,.75+(Number(rpe||5)-5)*.06));return{load:Math.max(1,Math.round(duration*base*factor)),source:'estimated_athlete_sport_history',confidence:pm.length>=8?'medium':'low'}}

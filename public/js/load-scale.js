@@ -8,7 +8,10 @@
  * cumplimiento salía bajo. Aquí está la regla única para pasar todo a la escala de Intervals:
  *
  *   carga = horas × IF² × 100, con IF (intensidad relativa al umbral) sacado del RPE;
- *   en fuerza × 0,7 (es un esfuerzo a ratos, con pausas entre series).
+ *   en fuerza × 0,5 (es un esfuerzo a ratos, con pausas entre series). Así una hora de fuerza
+ *   va de unos 33 (RPE 5) a 44 (RPE 8): un día muy duro ronda 45 y el resto queda por debajo.
+ *   Toda fuerza sin pulso del reloj (marcada desde el plan o apuntada a mano) usa esta regla,
+ *   nunca el historial del atleta (que se iba hundiendo sesión a sesión).
  *
  * Una carga planificada que da 1,9 o más por minuto no puede ser de Intervals (eso es ir
  * por encima del umbral todo el rato): se toma como sRPE, su RPE es carga / minutos y se
@@ -22,7 +25,7 @@
 
   // RPE 0-10 → intensidad relativa al umbral (IF). Ajustado con actividades reales de Intervals.
   const IF_BY_RPE = [0.45, 0.55, 0.62, 0.70, 0.76, 0.81, 0.86, 0.90, 0.94, 0.98, 1.03];
-  const STRENGTH_FACTOR = 0.7;
+  const STRENGTH_FACTOR = 0.5;
   const SRPE_MIN_PER_MIN = 1.9;
 
   const num = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
