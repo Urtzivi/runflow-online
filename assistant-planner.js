@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const P = require('./public/js/running-guided-plan.js');
-const { blockFailures } = require('./assistant-blocks');
+const { blockFailures, isMarked, isStrength } = require('./assistant-blocks');
+const { easyPulseFailures } = require('./assistant-zones');
 
 const DATA_DIR = path.join(__dirname, 'data');
 let libraryCache = null;
@@ -211,10 +212,11 @@ async function weekBase(db, athleteId, weekStart, today) {
     note: 'Este es el plan base de RunFlow para la semana. Copia los blocks de cada sesión en create_week_proposal (Intervals se construye con ellos). Si lo cambias, mantén las reglas y explica el porqué en reason; create_week_proposal pasa el Verificador.',
   };
 }
-async function verifyWeekProposal(db, athleteId, weekStart, workouts, semaforo) {
+// zones: zonas de Intervals del atleta (readable de assistant-zones) o null si no se pudieron leer.
+async function verifyWeekProposal(db, athleteId, weekStart, workouts, semaforo, zones = null) {
   const days = await profileDays(db, athleteId);
   const result = P.verifyWeek({ weekStart, workouts, days, semaforo });
-  const failures = [...result.failures, ...blockFailures(workouts)];
+  const failures = [...result.failures, ...blockFailures(workouts), ...easyPulseFailures(workouts, zones, { isMarked, isStrength, isHard: P.isHardWorkout })];
   return { ok: failures.length === 0, failures };
 }
 

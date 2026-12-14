@@ -111,4 +111,66 @@ function withZoneNames(patch, settings) {
   return { ...patch, hr_zone_names: n === 5 ? HR_NAMES_5 : Array.from({ length: n }, (_, i) => `Z${i + 1}`) };
 }
 
-module.exports = { HISTORY_LABEL, buildZonesPatch, withZoneNames, readable, paceSeconds, fmtPace };
+
+// ---------- Zonas para planificar y analizar ----------
+// Hasta 2026-12 el Planificador y el Analista no veían las zonas del atleta e inventaban
+// topes de pulso (a Saioa le pedían rodar "por debajo de 140" cuando su Z2, de la prueba de
+// esfuerzo, llega a 150). intensityGuide les da sus zonas con lo que significa cada una, y
+// easyPulseFailures hace que el Verificador rechace topes inventados en rodajes suaves.
+function zoneLimit(rows, index) { const r = Array.isArray(rows) ? rows[index] : null; return r ? num(r.hasta) : null; }
+
+function intensityGuide(z) {
+  if (!z || !Array.isArray(z.zonas_pulso) || z.zonas_pulso.length < 3) {
+    return { disponible: false, nota: 'Este atleta no tiene zonas de pulso en Intervals: usa RPE (suave = RPE 3-4) y no inventes topes de pulso.' };
+  }
+  const rows = z.zonas_pulso;
+  const z1 = zoneLimit(rows, 0), z2 = zoneLimit(rows, 1);
+  const rango = r => `${r.desde || 0}-${r.hasta} ppm`;
+  const five = rows.length === 5;
+  return {
+    disponible: true,
+    fuente: z.fuente || 'Intervals.icu · perfil Run',
+    pulso_umbral: z.pulso_umbral, pulso_max: z.pulso_max, ritmo_umbral: z.ritmo_umbral,
+    zonas_pulso: rows.map(r => ({ ...r, texto: rango(r) })),
+    zonas_ritmo: z.zonas_ritmo || [],
+    rodaje_suave: {
+      zonas: 'Z1-Z2', desde: rows[0].desde || 0, techo_ppm: z2,
+      texto: `Rodaje suave = Z1-Z2: hasta ${z2} ppm (techo de Z2${five ? ', primer umbral' : ''}). Si pones alarma o tope, que sea ${z2}. Recuperación muy suave = Z1 (hasta ${z1} ppm).`,
+    },
+    ...(five ? {
+      tempo: { zona: 'Z3', texto: rango(rows[2]) },
+      umbral: { zona: 'Z4', texto: rango(rows[3]) },
+      vo2: { zona: 'Z5', texto: rango(rows[4]) },
+    } : {}),
+    regla: `Usa SIEMPRE estas zonas para los pulsos: no inventes topes. En un rodaje suave, cualquier pulso por debajo de ${z2} es correcto; no pidas un tope en mitad de Z2. En los bloques usa targets por zona ("Z2 HR", "Z1 HR"…). Si el ritmo umbral está vacío, guía por pulso y RPE, no por ritmo.`,
+  };
+}
+
+const CAP_RE = /(?:tope|alarma|techo|l[ií]mite|por debajo de|menos de|sin pasar de|no pasar de|m[áa]x(?:imo)?\.?|<|≤)\s*(?:de|a|en|del|el)?\s*(?:pulso|fc|pulsaciones)?\s*(?:de|a|en)?\s*(1\d{2})(?!\d)/gi;
+function pulseCaps(text) {
+  const out = [];
+  for (const m of String(text || '').matchAll(CAP_RE)) out.push(Number(m[1]));
+  return out;
+}
+
+// Rodajes suaves (no duros, de carrera, escritos ahora por el asistente) con un tope de pulso
+// en mitad de Z2 (entre el techo de Z1 y el de Z2): el agente se lo ha inventado.
+function easyPulseFailures(workouts, z, { isMarked = () => true, isHard = () => false, isStrength = () => false } = {}) {
+  const guide = intensityGuide(z);
+  if (!guide.disponible) return [];
+  const z1 = zoneLimit(z.zonas_pulso, 0), z2 = guide.rodaje_suave.techo_ppm;
+  if (!z1 || !z2) return [];
+  const failures = [];
+  for (const w of workouts || []) {
+    if (!w || !isMarked(w) || isStrength(w) || isHard(w)) continue;
+    const blocks = (Array.isArray(w.blocks) ? w.blocks : []).filter(b => b && b.type !== 'runflow_meta');
+    const text = [w.title, w.summary, w.structured_description, ...blocks.flatMap(b => [b.name, b.notes, b.description, b.target, b.text])].filter(Boolean).join(' · ');
+    const wrong = [...new Set(pulseCaps(text).filter(n => n > z1 + 2 && n < z2 - 2))];
+    if (wrong.length) {
+      failures.push({ rule: 'zonas_pulso', date: w.workout_date, text: `${w.workout_date || ''} “${w.title || 'Sesión'}”: pide un tope de ${wrong.join('/')} ppm en un rodaje suave, pero su Z2 llega a ${z2} ppm (zonas de Intervals). Usa sus zonas: techo ${z2} (Z2) o, si quieres recuperación, Z1 hasta ${z1}.` });
+    }
+  }
+  return failures;
+}
+
+module.exports = { HISTORY_LABEL, buildZonesPatch, withZoneNames, readable, paceSeconds, fmtPace, intensityGuide, pulseCaps, easyPulseFailures };

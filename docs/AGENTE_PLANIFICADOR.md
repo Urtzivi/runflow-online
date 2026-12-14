@@ -31,6 +31,7 @@ Nunca crea ni publica nada por su cuenta: todo llega al entrenador como **propue
 - Cada sesión de carrera necesita el bloque principal en `blocks` (`central` para series, `steady` para rodaje continuo). Intervals y la app se construyen solo con los bloques: sin él, a Intervals llega solo calentamiento + vuelta a la calma (pasó con Saioa el 9-11-2026).
 - Los bloques deben sumar `planned_duration_min` (margen de 5 min o 15 %).
 - `structured_description` es lo que lee el atleta en el móvil: pauta de 2-3 líneas (máx. ~450 caracteres). Es una pauta, no la bloquea el Verificador.
+- **Pulsos con las zonas del atleta.** `get_planning_context` trae `zonas` (las del perfil Run de Intervals, p. ej. las de una prueba de esfuerzo). Rodaje suave = Z1-Z2: si pones alarma o tope, es el techo de Z2 (`zonas.rodaje_suave.techo_ppm`), o Z1 si buscas recuperación. El Verificador rechaza un tope inventado en mitad de Z2 en una sesión suave (pasó con Saioa: «por debajo de 140» con su Z2 hasta 150). Sin zonas, guía por RPE.
 - RunFlow traduce los nombres habituales (`main`, `interval`, `easy`, `minutes`…) al formato de bloques (`assistant-blocks.js`).
 
 **Temporada:**

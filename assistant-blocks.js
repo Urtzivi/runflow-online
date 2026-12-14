@@ -20,6 +20,7 @@ const MAX_DESCRIPTION = 450;
 // (las que ya estaban en el calendario no bloquean un cambio que no las toca).
 const TO_CHECK = new WeakSet();
 function markForCheck(workout) { if (workout && typeof workout === 'object') TO_CHECK.add(workout); return workout; }
+const isMarked = workout => Boolean(workout && typeof workout === 'object' && TO_CHECK.has(workout));
 
 const num = value => {
   const n = Number(value);
@@ -98,4 +99,4 @@ function blockFailures(workouts) {
 
 const BLOCKS_HELP = 'Cada sesión de carrera necesita blocks completos: Intervals y la app se construyen SOLO con ellos. Formato: {type:"warmup",duration_min,target:"Z1 Pace"}; opcional {type:"activation",repetitions,work_sec,recovery_sec,target}; el bloque principal es {type:"central",name,repetitions,work_value,work_unit:"m"|"s"|"km",recovery_value,recovery_unit,target:"Z4 Pace",recovery_target:"Z1 Pace"} para series o {type:"steady",name,duration_min,target:"Z2 Pace"} para rodaje continuo; {type:"cooldown",duration_min,target}. Los bloques deben sumar planned_duration_min. structured_description: 2-3 líneas cortas (máx. 450 caracteres), sin repetir lo que ya dicen los bloques.';
 
-module.exports = { markForCheck, normaliseBlocks, blocksMinutes, blockFailures, BLOCKS_HELP, MAX_DESCRIPTION };
+module.exports = { markForCheck, isMarked, isStrength, normaliseBlocks, blocksMinutes, blockFailures, BLOCKS_HELP, MAX_DESCRIPTION };
