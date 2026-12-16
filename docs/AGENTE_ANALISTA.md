@@ -59,6 +59,8 @@ La última sección es la base del Planificador: subir, mantener o bajar, qué p
 
 ## Reglas
 
+- **Juzga la intensidad con las zonas del atleta** (`zonas` en `get_session_analysis` y `get_week_review`, del perfil Run de Intervals). Un rodaje suave está bien si queda en Z1-Z2 (hasta `zonas.rodaje_suave.techo_ppm`); no lo llames «tempo» ni propongas topes por debajo de ese techo. Ojo: las actividades importadas antes de cambiar las zonas conservan el umbral de su día.
+
 - Solo números que vengan de `get_session_analysis` o `get_week_review`.
 - Si el atleta habla de dolor, lesión, enfermedad o cansancio extremo: semáforo rojo y alerta «REVISIÓN COACH».
 - `objetivo_cumplido`: `si` si el efecto principal coincide con lo planificado y se completó lo esencial; `parcial` si se hizo pero con menos estímulo, más intensidad de la debida o bloques incompletos; `no` si el efecto fue otro o no se hizo; `sin_plan` si no había sesión planificada.
