@@ -1,7 +1,9 @@
 // Paseos no registrados contados como carga pequeña a partir de los pasos diarios del reloj (Intervals wellness).
-// Regla: pasos del día − pasos de las actividades registradas − pasos normales del atleta (mediana de los 28 días
-// anteriores, ya sin actividades). Si sobran 3.000 pasos o más (unos 30 min andando), es un paseo: ≈1,7 de carga por cada 1.000 pasos
-// extra (lo que Intervals suele dar a un paseo de 10.000 pasos), con un máximo de 25 al día. Es solo informativo:
+// Regla: pasos del día − pasos de las actividades registradas − pasos normales del atleta. Los pasos normales salen de
+// sus días tranquilos de los 28 días anteriores (ya sin actividades): se toma el cuarto de días con menos pasos y la mediana
+// de los días que no pasan de ahí + 2.000, para que los paseos frecuentes no se metan en el «día normal».
+// Si sobran 3.000 pasos o más (unos 30 min andando), es un paseo: ≈2,5 de carga por cada 1.000 pasos extra (un paseo
+// registrado de 48 min y 5 km dio 17 en Intervals), con un máximo de 40 al día. Es solo informativo:
 // no toca la aptitud, la fatiga ni la forma, que siguen viniendo de Intervals.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -13,8 +15,9 @@
     baselineDays: 28,
     minBaselineDays: 7,
     minExtraSteps: 3000,
-    loadPer1000: 1.7,
-    maxLoadPerDay: 25,
+    quietMargin: 2000,
+    loadPer1000: 2.5,
+    maxLoadPerDay: 40,
     stepsPerMinute: 100,
   };
 
@@ -38,6 +41,21 @@
     if (!list.length) return null;
     const mid = Math.floor(list.length / 2);
     return list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
+  }
+
+  function percentile(values, p) {
+    const list = values.filter(v => Number.isFinite(v)).sort((a, b) => a - b);
+    if (!list.length) return null;
+    const pos = (list.length - 1) * p;
+    const lo = Math.floor(pos), hi = Math.ceil(pos);
+    return list[lo] + (list[hi] - list[lo]) * (pos - lo);
+  }
+
+  // Día normal = mediana de los días tranquilos (los que no pasan del primer cuarto + margen).
+  function quietBaseline(values, margin) {
+    const low = percentile(values, 0.25);
+    if (low === null) return null;
+    return median(values.filter(v => v <= low + margin));
   }
 
   // Pasos diarios de una fila de wellness de Intervals (o de daily_metrics si algún día se guardan).
@@ -97,7 +115,7 @@
         const value = residual(addDays(date, -i));
         if (value !== null && value > 0) previous.push(value);
       }
-      const baseline = previous.length >= r.minBaselineDays ? Math.round(median(previous)) : null;
+      const baseline = previous.length >= r.minBaselineDays ? Math.round(quietBaseline(previous, r.quietMargin)) : null;
       if (baseline !== null) lastBaseline = baseline;
       const fromActivities = activityByDate.get(date) || 0;
       const extra = steps !== null && baseline !== null ? Math.max(0, Math.round(steps - fromActivities - baseline)) : null;
@@ -131,5 +149,5 @@
     return { days, walks, load: walks.reduce((s, d) => s + d.load, 0), minutes: walks.reduce((s, d) => s + d.walk_min, 0) };
   }
 
-  return { RULE, computeWalks, activitySteps, weekSummary, median };
+  return { RULE, computeWalks, activitySteps, weekSummary, median, quietBaseline };
 }));

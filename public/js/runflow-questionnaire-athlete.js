@@ -71,8 +71,51 @@
   }
   async function refresh() {
     try { state.list = (await api('/api/athlete/questionnaires')).questionnaires || []; renderHomeCard(); }
-    catch { /* sin sesión o sin conexión: no se enseña nada */ }
+    catch { return; /* sin sesión o sin conexión: no se enseña nada */ }
+    scheduleReminders();
+    let wanted = '';
+    try { wanted = sessionStorage.getItem('rf_open_questionnaire') || ''; sessionStorage.removeItem('rf_open_questionnaire'); } catch { /* nada */ }
+    if (wanted) openFromReminder(wanted);
   }
+
+  // ---------- avisos en el móvil (APK) ----------
+  // Mientras haya un cuestionario pendiente: hoy 19:30 y mañana 13:30 y 19:30. Se rehacen cada vez que se abre la app
+  // y desaparecen al responderlo. El toque lo recoge football-session-notifications.js (un solo listener nativo).
+  const REMINDER = 'questionnaire_reminder';
+  const notifier = () => window.Capacitor?.Plugins?.LocalNotifications || null;
+  const isNative = () => { try { return Boolean(window.Capacitor?.isNativePlatform?.()); } catch { return false; } };
+  const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function at(dayOffset, hhmm) { const d = new Date(); d.setDate(d.getDate() + dayOffset); const [h, m] = hhmm.split(':').map(Number); d.setHours(h, m, 0, 0); return d; }
+  function reminderId(qid, n) { let h = 0; for (const c of `${qid}|${n}`) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 300000000 + (h % 300000000); }
+  async function scheduleReminders() {
+    const LN = notifier(); if (!LN || !isNative()) return;
+    if (window.RunFlowNotificationOwner && !(await window.RunFlowNotificationOwner.ensure())) return;
+    try {
+      const pending = await LN.getPending();
+      const old = (pending?.notifications || []).filter(n => n?.extra?.runflow_action === REMINDER).map(n => ({ id: n.id }));
+      if (old.length) await LN.cancel({ notifications: old });
+      const open = state.list.filter(q => q.status === 'pending');
+      if (!open.length) return;
+      const perm = await LN.checkPermissions().catch(() => null);
+      if (perm?.display !== 'granted' && (await LN.requestPermissions().catch(() => null))?.display !== 'granted') return;
+      const soon = Date.now() + 5 * 60000;
+      const slots = [at(0, '19:30'), at(1, '13:30'), at(1, '19:30')].filter(d => d.getTime() > soon);
+      const notifications = open.slice(0, 2).flatMap(q => slots.map((when, n) => ({
+        id: reminderId(q.id, n), title: 'RunFlow · Tu entrenador te ha enviado unas preguntas',
+        body: `«${q.title}»: ${q.questions.length} preguntas, unos 3 minutos. No hay respuestas buenas ni malas.`,
+        schedule: { at: when, allowWhileIdle: true }, extra: { runflow_action: REMINDER, questionnaire_id: q.id, day: isoDay(when) },
+      })));
+      if (notifications.length) await LN.schedule({ notifications });
+    } catch (error) { console.warn('[RunFlow] avisos de cuestionario', error); }
+  }
+  function openFromReminder(id) {
+    const q = state.list.find(x => x.id === id && x.status === 'pending') || state.list.find(x => x.status === 'pending');
+    if (q) open(q.id); else toast('Ese cuestionario ya está enviado ✓');
+  }
+  document.addEventListener('runflow:open-questionnaire', event => {
+    const id = event?.detail?.id || '';
+    if (state.list.length) { try { sessionStorage.removeItem('rf_open_questionnaire'); } catch { /* nada */ } openFromReminder(id); }
+  });
 
   // ---------- cuestionario ----------
   function open(id) {
