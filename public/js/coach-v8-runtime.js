@@ -179,6 +179,45 @@
     });
   }
 
+  // Validar una sesión: lo mismo desde el detalle (una a una) que desde «Validar seleccionadas».
+  async function validateItem(item, comment=''){
+    const w=item.workout||{}, a=item.activity;
+    const mismatch=a&&training.mismatch(w.sport,a.sport);
+    if(item.type==='intervals') await api('/api/coach/athletes/'+encodeURIComponent(item.athlete.id)+'/activities/'+encodeURIComponent(a.intervals_activity_id)+'/review',{method:'PUT',body:JSON.stringify({decision:'validated',coach_comment:comment || (mismatch?'Actividad revisada con cambio de deporte; no equivale al entrenamiento previsto.':'Actividad revisada desde el resumen.')})});
+    else localStorage.setItem(manualValidationKey(item.athlete.id,w),'1');
+    validatedHere.add(reviewKey(item));
+  }
+
+  // Selección múltiple en la cola: se recuerda por sesión (no por posición) para que sobreviva a los repintados.
+  const selectedForBulk=new Set();
+  let bulkRunning=false;
+  function bulkBarHtml(pending){
+    const keys=pending.map(reviewKey);
+    const count=keys.filter(k=>selectedForBulk.has(k)).length;
+    const all=pending.length>0&&count===pending.length;
+    return `<label class="v8-bulk-all"><input type="checkbox" data-v8-bulk-all ${all?'checked':''} ${pending.length?'':'disabled'}> Seleccionar todas</label><span class="v8-bulk-count">${count?`${count} seleccionada${count===1?'':'s'}`:'Marca las sesiones que quieras validar a la vez'}</span><button type="button" class="btn primary small" data-v8-bulk-validate ${count&&!bulkRunning?'':'disabled'}>✓ Validar seleccionadas${count?` (${count})`:''}</button><span class="v8-bulk-status" role="status"></span>`;
+  }
+  async function validateSelected(dashboard){
+    const items=dashboardPending.filter(item=>selectedForBulk.has(reviewKey(item)));
+    if(!items.length||bulkRunning) return;
+    bulkRunning=true;
+    const bar=q('#v8BulkBar',dashboard), status=()=>q('.v8-bulk-status',bar);
+    qa('input,button',bar).forEach(x=>x.disabled=true);
+    const failed=[];
+    // Una detrás de otra: las validaciones manuales guardan en la ficha del atleta y no deben pisarse.
+    for(let i=0;i<items.length;i++){
+      if(status()) status().textContent=`Validando ${i+1} de ${items.length}…`;
+      try { await validateItem(items[i]); selectedForBulk.delete(reviewKey(items[i])); }
+      catch(error){ failed.push({item:items[i],error}); }
+    }
+    bulkRunning=false;
+    dashboardPending=dashboardPending.filter(row=>!validatedHere.has(reviewKey(row)));
+    renderValidationState();
+    const done=items.length-failed.length;
+    const msg=failed.length?`${done} validada${done===1?'':'s'}. No se pudo${failed.length===1?'':'n'} validar ${failed.length}: ${failed.map(f=>esc(f.item.athlete.display_name)+' ('+esc(f.error.message)+')').join(', ')}. ${failed.length===1?"Sigue marcada":"Siguen marcadas"} para reintentar.`:`✓ ${done} sesi${done===1?'ón validada':'ones validadas'}.`;
+    const s=q('#v8BulkBar .v8-bulk-status',dashboard); if(s){ s.innerHTML=msg; s.classList.toggle('bad',Boolean(failed.length)); }
+  }
+
   function openRecord(item, review=false){
     let dialog=q('#v8SessionDetail');
     if(!dialog){dialog=document.createElement('dialog');dialog.id='v8SessionDetail';dialog.style.cssText='width:min(760px,95vw);max-height:90vh;overflow:auto;border:1px solid #ccd3c7;border-radius:18px;padding:24px';document.body.appendChild(dialog);}
@@ -215,9 +254,7 @@
     if(review) q('[data-confirm]',dialog).onclick=async event=>{
       const button=event.currentTarget;button.disabled=true;button.textContent='Guardando…';
       try {
-        if(item.type==='intervals') await api('/api/coach/athletes/'+encodeURIComponent(item.athlete.id)+'/activities/'+encodeURIComponent(a.intervals_activity_id)+'/review',{method:'PUT',body:JSON.stringify({decision:'validated',coach_comment:q('#v8ReviewComment',dialog).value || (mismatch?'Actividad revisada con cambio de deporte; no equivale al entrenamiento previsto.':'Actividad revisada desde el resumen.')})});
-        else localStorage.setItem(manualValidationKey(item.athlete.id,w),'1');
-        validatedHere.add(reviewKey(item));
+        await validateItem(item,q('#v8ReviewComment',dialog).value);
         dashboardPending=dashboardPending.filter(row=>!validatedHere.has(reviewKey(row)));
         renderValidationState();
         dialog.close();
@@ -230,7 +267,17 @@
     const dashboard=q('#v8TeamDashboard');if(!dashboard)return;
     const pending=dashboardPending;
     const list=q('.v8-validation-list',dashboard);
+    // Olvida selecciones de sesiones que ya no están pendientes.
+    const pendingKeys=new Set(pending.map(reviewKey));
+    [...selectedForBulk].forEach(k=>{ if(!pendingKeys.has(k)) selectedForBulk.delete(k); });
     if(list)list.innerHTML=pending.map(validationRow).join('')||'<div class="v8-empty">✓ Todas las sesiones recientes están revisadas.</div>';
+    let bar=q('#v8BulkBar',dashboard);
+    if(!bar&&list){ bar=document.createElement('div'); bar.id='v8BulkBar'; bar.className='v8-bulk-bar'; list.before(bar); }
+    const paintBar=()=>{ if(!bar) return; bar.hidden=!pending.length; bar.innerHTML=bulkBarHtml(pending);
+      q('[data-v8-bulk-all]',bar)?.addEventListener('change',e=>{ pending.forEach(item=>e.target.checked?selectedForBulk.add(reviewKey(item)):selectedForBulk.delete(reviewKey(item))); qa('[data-v8-select]',dashboard).forEach(c=>{c.checked=e.target.checked;c.closest('.v8-validation-row')?.classList.toggle('selected',c.checked);}); paintBar(); });
+      q('[data-v8-bulk-validate]',bar)?.addEventListener('click',()=>validateSelected(dashboard).catch(showRuntimeError)); };
+    paintBar();
+    qa('[data-v8-select]',dashboard).forEach(c=>c.onchange=()=>{ const key=reviewKey(pending[Number(c.dataset.v8Select)]); c.checked?selectedForBulk.add(key):selectedForBulk.delete(key); c.closest('.v8-validation-row')?.classList.toggle('selected',c.checked); paintBar(); });
     const badge=q('#v8ValidationQueue .v8-team-card-head>.badge',dashboard);
     if(badge)badge.textContent=`${pending.length} pendientes`;
     const hero=q('.v8-team-hero-copy p strong',dashboard);
@@ -290,7 +337,8 @@
 
   function validationRow(item,index){
     const w=item.workout, log=w.manual_log||{}; const actual=item.load;
-    return `<article class="v8-validation-row ${item.type}" data-vrow="${index}"><div class="v8-validation-avatar">${esc(initials(item.athlete.display_name))}</div><div class="v8-validation-main"><b>${esc(item.athlete.display_name)} · ${esc(item.activity?.name||w.title||'Sesión')}</b><span>${item.activity&&training.mismatch(w.sport,item.activity.sport)?`⚠ Previsto ${esc(w.sport)} → realizado ${esc(item.activity.sport)} · `:""}${dateLabel(item.date)} · ${item.type==='manual'?`${Number(log.actual_duration_min||0)} min realizados`:esc(item.activity?.name||'Actividad')}</span><span class="v8-source-pill ${item.type==='intervals'?'intervals':''}">${item.type==='manual'?'RunFlow manual':'Intervals.icu'}</span></div><div class="v8-validation-stat"><span>Carga real</span><b>${actual===null?'Sin dato':Math.round(actual)}</b></div><div class="v8-validation-stat"><span>Feedback</span><b>${log.rpe?`RPE ${log.rpe}`:'—'}${log.feeling?` · ${esc(log.feeling.replace('_',' '))}`:''}</b></div><div class="v8-validation-actions"><button class="btn soft small" data-v8-validate="${index}">✓ Validar</button><button class="btn secondary small" data-review-record="${index}">Revisar</button></div></article>`;
+    const picked=selectedForBulk.has(reviewKey(item));
+    return `<article class="v8-validation-row ${item.type}${picked?' selected':''}" data-vrow="${index}"><label class="v8-validation-check" title="Seleccionar para validar a la vez"><input type="checkbox" data-v8-select="${index}" ${picked?'checked':''} aria-label="Seleccionar ${esc(item.athlete.display_name)} · ${esc(item.activity?.name||w.title||'Sesión')}"></label><div class="v8-validation-avatar">${esc(initials(item.athlete.display_name))}</div><div class="v8-validation-main"><b>${esc(item.athlete.display_name)} · ${esc(item.activity?.name||w.title||'Sesión')}</b><span>${item.activity&&training.mismatch(w.sport,item.activity.sport)?`⚠ Previsto ${esc(w.sport)} → realizado ${esc(item.activity.sport)} · `:""}${dateLabel(item.date)} · ${item.type==='manual'?`${Number(log.actual_duration_min||0)} min realizados`:esc(item.activity?.name||'Actividad')}</span><span class="v8-source-pill ${item.type==='intervals'?'intervals':''}">${item.type==='manual'?'RunFlow manual':'Intervals.icu'}</span></div><div class="v8-validation-stat"><span>Carga real</span><b>${actual===null?'Sin dato':Math.round(actual)}</b></div><div class="v8-validation-stat"><span>Feedback</span><b>${log.rpe?`RPE ${log.rpe}`:'—'}${log.feeling?` · ${esc(log.feeling.replace('_',' '))}`:''}</b></div><div class="v8-validation-actions"><button class="btn soft small" data-v8-validate="${index}">✓ Validar</button><button class="btn secondary small" data-review-record="${index}">Revisar</button></div></article>`;
   }
 
   async function renderGlobalMessages(){
