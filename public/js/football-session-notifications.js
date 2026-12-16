@@ -108,18 +108,25 @@
   async function installActionListener() {
     const LocalNotifications = plugin();
     if (!LocalNotifications || !isNative()) return;
+    const open = event => {
+      const extra = event?.notification?.extra;
+      if (extra?.runflow_action === 'questionnaire_reminder') {
+        // Aviso de cuestionario pendiente (runflow-questionnaire-athlete.js).
+        try { sessionStorage.setItem('rf_open_questionnaire', String(extra.questionnaire_id || '')); } catch {}
+        setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-questionnaire', { detail: { id: extra.questionnaire_id } })), 250);
+        return;
+      }
+      if (extra?.runflow_action !== ACTION) return;
+      setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-football-rate', { detail: { key: extra.key, kind: extra.kind } })), 250);
+    };
+    // Oyente compartido (runflow-notification-owner.js) para no perder el toque si la app se abre desde el aviso.
+    if (window.RunFlowNotificationOwner?.onAction) {
+      window.RunFlowNotificationOwner.onAction(ACTION, open);
+      window.RunFlowNotificationOwner.onAction('questionnaire_reminder', open);
+      return;
+    }
     try {
-      await LocalNotifications.addListener('localNotificationActionPerformed', event => {
-        const extra = event?.notification?.extra;
-        if (extra?.runflow_action === 'questionnaire_reminder') {
-          // Aviso de cuestionario pendiente (runflow-questionnaire-athlete.js): un solo listener para todos los avisos de fútbol.
-          try { sessionStorage.setItem('rf_open_questionnaire', String(extra.questionnaire_id || '')); } catch {}
-          setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-questionnaire', { detail: { id: extra.questionnaire_id } })), 250);
-          return;
-        }
-        if (extra?.runflow_action !== ACTION) return;
-        setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-football-rate', { detail: { key: extra.key, kind: extra.kind } })), 250);
-      });
+      await LocalNotifications.addListener('localNotificationActionPerformed', open);
     } catch (error) {
       console.warn('[RunFlow Fútbol] listener de avisos', error);
     }
