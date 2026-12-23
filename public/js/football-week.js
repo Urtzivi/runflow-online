@@ -583,6 +583,14 @@
     if (item?.rating) { toast('Esta sesión ya está valorada ✓'); return; }
     stopTimer(); openRate(item ? key : null, event?.detail?.kind);
   });
+  // Al pulsar el aviso "Hoy toca …" se abre la sesión paso a paso.
+  document.addEventListener('runflow:open-football-session', async event => {
+    const key = event?.detail?.key;
+    if (!state.week) await refresh();
+    const item = key ? findItem(key) : null;
+    if (!item) { toast('Esta sesión ya no está en tu plan.'); return; }
+    stopTimer(); openCircuit(key);
+  });
   injectUi();
   refresh();
 })();

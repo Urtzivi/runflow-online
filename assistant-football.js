@@ -104,4 +104,101 @@ async function footballFeedback(sb, athleteId, args, today) {
   return { hoy: today, ...feedbackSummary(logs, program[0]?.template_data || null, from, to) };
 }
 
-module.exports = { footballMatches, matchesFromProgram, footballFeedback, feedbackSummary, feedbackFromLog, PROGRAM_CATEGORY };
+
+// ---------- plan de fútbol día a día (leer y cambiar en modo directo) ----------
+// Lo que tiene el futbolista cada día (semana tipo + fechas sueltas), con los bloques de sesiones que usa.
+function planFromProgram(program, from, to) {
+  if (!program) return { tiene_programa_futbol: false, desde: from, hasta: to, dias: [], bloques: [] };
+  const schedule = Schedule.sanitizeSchedule(program.schedule);
+  const strength = Schedule.sanitizeStrength(program.strength);
+  const days = Schedule.resolvePlan(program, from, to);
+  const dias = days.map(d => ({
+    fecha: d.date, dia: DAYS_ES[Schedule.dayIndex(d.date)], md: d.md || null,
+    sesiones: (d.items || []).filter(i => i.kind !== 'rest').map(i => keep({
+      tipo: Schedule.KIND_LABEL[i.kind] || i.kind, kind: i.kind, titulo: i.title, hora: i.time || null, duracion_min: i.duration_min || null,
+      bloque_id: i.strength_id || null, evento_id: i.source === 'event' ? i.id : null, nota: i.note || null,
+    })),
+    descanso: !(d.items || []).some(i => i.kind !== 'rest'),
+  }));
+  const eventos = schedule.events.filter(e => e.date >= from && e.date <= to).map(e => keep({ id: e.id, fecha: e.date, kind: e.kind, hora: e.time || null, bloque_id: e.strength_id || null, cancela: e.cancel_kind || null, nota: e.note || null }));
+  const bloques = strength.map(b => ({ id: b.id, nombre: b.name, objetivo: b.objective || null, ejercicios: b.stations.length, minutos: Schedule.blockMinutes(b) }));
+  return { tiene_programa_futbol: true, desde: from, hasta: to, dias, eventos, bloques };
+}
+async function programRow(sb, athleteId) {
+  const found = await sb('workout_templates', `athlete_id=eq.${encodeURIComponent(athleteId)}&category=eq.${encodeURIComponent(PROGRAM_CATEGORY)}&select=id,template_data,updated_at&order=updated_at.desc&limit=1`);
+  return found[0] || null;
+}
+function planRange(args, today) {
+  const from = validDate(args?.from) || today;
+  const n = Number(args?.days); const days = Number.isFinite(n) ? Math.min(42, Math.max(1, Math.round(n))) : 14;
+  return [from, Schedule.addDays(from, days - 1)];
+}
+async function footballPlan(sb, athleteId, args, today) {
+  const [from, to] = planRange(args, today);
+  const row = await programRow(sb, athleteId);
+  return { hoy: today, ...planFromProgram(row?.template_data || null, from, to) };
+}
+
+const EDIT_EVENT_KINDS = ['strength', 'football_training', 'rest', 'cancel'];
+const slug = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+// Cambios pedidos por el entrenador: bloques nuevos o reescritos (por id), sesiones en fechas concretas y fechas que se quitan.
+// Nunca toca días pasados. Devuelve el programa nuevo y lo que ha cambiado, o errores si algo no cuadra.
+function applyPlanChanges(program, args, today) {
+  const base = program && typeof program === 'object' ? program : {};
+  const errors = [];
+  const strength = Schedule.sanitizeStrength(base.strength);
+  const schedule = Schedule.sanitizeSchedule(base.schedule);
+  const blocksIn = Array.isArray(args?.blocks) ? args.blocks.slice(0, 20) : [];
+  const blockIds = [];
+  blocksIn.forEach((b, i) => {
+    const bid = slug(b?.id) || slug(b?.name) || `bloque-${i + 1}`;
+    const clean = Schedule.sanitizeStrength([{ ...b, id: bid }])[0];
+    if (!clean.stations.length) { errors.push(`El bloque «${clean.name}» no tiene ejercicios.`); return; }
+    const at = strength.findIndex(x => x.id === clean.id);
+    if (at >= 0) strength[at] = clean; else strength.push(clean);
+    blockIds.push(clean.id);
+  });
+  const known = new Set(strength.map(b => b.id));
+  const remove = new Set((Array.isArray(args?.remove_event_ids) ? args.remove_event_ids : []).map(String));
+  const removed = [];
+  schedule.events = schedule.events.filter(e => {
+    if (!remove.has(e.id)) return true;
+    if (e.date < today) { errors.push(`No se puede quitar ${e.id}: es de un día pasado (${e.date}).`); return true; }
+    removed.push(e.id); return false;
+  });
+  remove.forEach(rid => { if (!removed.includes(rid) && !errors.some(x => x.includes(rid))) errors.push(`No existe la fecha suelta ${rid}.`); });
+  const added = [];
+  (Array.isArray(args?.add_events) ? args.add_events.slice(0, 60) : []).forEach((e, i) => {
+    const date = validDate(e?.date);
+    if (!date) { errors.push(`Sesión ${i + 1}: falta la fecha (YYYY-MM-DD).`); return; }
+    if (date < today) { errors.push(`Sesión ${i + 1}: ${date} ya ha pasado.`); return; }
+    if (!EDIT_EVENT_KINDS.includes(e?.kind)) { errors.push(`Sesión ${i + 1}: kind debe ser ${EDIT_EVENT_KINDS.join(', ')}.`); return; }
+    const strengthId = e.kind === 'strength' ? (slug(e.strength_id) || '') : '';
+    if (e.kind === 'strength' && !known.has(strengthId)) { errors.push(`Sesión ${i + 1}: no existe el bloque «${e.strength_id}».`); return; }
+    const eid = `ap${date.replace(/-/g, '')}${e.kind[0]}${schedule.events.length + i + 1}`;
+    const clean = Schedule.sanitizeSchedule({ events: [{ ...e, id: eid, date, strength_id: strengthId }] }).events[0];
+    if (!clean) { errors.push(`Sesión ${i + 1}: no válida.`); return; }
+    schedule.events.push(clean); added.push(clean);
+  });
+  if (!blocksIn.length && !added.length && !removed.length && !errors.length) errors.push('No hay cambios: manda blocks, add_events o remove_event_ids.');
+  const next = { ...base, strength, schedule: Schedule.sanitizeSchedule({ ...schedule, start: schedule.start || today }) };
+  next.schedule.start = schedule.start || today;
+  return { errors, program: next, bloques: blockIds, anadidas: added, quitadas: removed };
+}
+async function applyFootballPlan(sb, athleteId, args, today) {
+  const row = await programRow(sb, athleteId);
+  if (!row) return { rejected: true, errors: ['Este deportista no tiene programa de fútbol.'] };
+  const result = applyPlanChanges(row.template_data, args, today);
+  if (result.errors.length) return { rejected: true, errors: result.errors };
+  const now = new Date().toISOString();
+  await sb('workout_templates', `id=eq.${encodeURIComponent(row.id)}`, { method: 'PATCH', body: { template_data: result.program, updated_at: now }, prefer: 'return=minimal' });
+  const dates = result.anadidas.map(e => e.date).sort();
+  const to = dates.length ? dates[dates.length - 1] : Schedule.addDays(today, 13);
+  return {
+    aplicado: true, bloques_guardados: result.bloques, sesiones_anadidas: result.anadidas.length, fechas_quitadas: result.quitadas,
+    aviso: 'Le llega al futbolista la próxima vez que abra RunFlow Fútbol; desde ahí el móvil le avisa cada día que tenga sesión.',
+    plan: planFromProgram(result.program, today, to),
+  };
+}
+
+module.exports = { footballPlan, planFromProgram, applyPlanChanges, applyFootballPlan, footballMatches, matchesFromProgram, footballFeedback, feedbackSummary, feedbackFromLog, PROGRAM_CATEGORY };
