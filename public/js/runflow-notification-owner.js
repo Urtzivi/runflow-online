@@ -8,7 +8,7 @@
   if (window.RunFlowNotificationOwner) return;
 
   const OWNER_KEY = 'runflow_notifications_athlete';
-  const ACTIONS = ['daily_readiness', 'football_feedback', 'strength_feedback', 'questionnaire_reminder'];
+  const ACTIONS = ['daily_readiness', 'football_feedback', 'football_today', 'strength_feedback', 'questionnaire_reminder'];
 
   const plugin = () => window.Capacitor?.Plugins?.LocalNotifications || null;
   function isNative() {

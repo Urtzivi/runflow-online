@@ -1,5 +1,6 @@
 // RunFlow Fútbol · avisos en el móvil para valorar los entrenos de fútbol, la fuerza y el partido.
 // Entrenos y fuerza: a media tarde (o 30 min después de acabar si terminan más tarde). Partido: 1 h después de terminar.
+// Además, cada día con sesión de fuerza o de técnica (bloque del programa) avisa por la mañana: "Hoy toca …" (10:30, o 1 h antes si tiene hora más temprano).
 // El "¿Cómo te encuentras hoy?" de antes de entrenar lo programa athlete-native-readiness-notifications.js (10:00).
 // Igual que el aviso de readiness (athlete-native-readiness-notifications.js): notificaciones locales de la app nativa.
 // Se reprograman cada vez que la app carga la semana (evento runflow:football-week) y quitan las sesiones ya valoradas.
@@ -10,13 +11,15 @@
   window.__runflowFootballSessionNotificationsInstalled = true;
 
   const ACTION = 'football_feedback';
+  const TODAY_ACTION = 'football_today';
+  const MORNING = '10:30';
   const KINDS = ['football_training', 'strength', 'match'];
   const MID_AFTERNOON = '18:30';   // aviso de media tarde para valorar los entrenos del día
   const AFTER_MIN = { football_training: 30, strength: 30, match: 60 }; // minutos después de terminar
   const DEFAULT_MIN = { football_training: 75, strength: 45, match: 70 };
   const COPY = {
     football_training: { title: 'RunFlow · ¿Qué tal el entreno de fútbol?', body: 'Valora el entreno: esfuerzo, cómo tienes el cuerpo y cómo te sientes. Tu entrenador lo verá.' },
-    strength: { title: 'RunFlow · ¿Qué tal la fuerza en el gimnasio?', body: 'Valora la sesión de fuerza: esfuerzo, cuerpo y ánimo. Son unos segundos.' },
+    strength: { title: 'RunFlow · ¿Qué tal la sesión?', body: 'Valórala: esfuerzo, cuerpo y ánimo. Son unos segundos.' },
     match: { title: 'RunFlow · ¿Qué tal el partido?', body: 'Rellena “Mi partido por dentro”: minutos, esfuerzo y cómo lo has vivido. Tu entrenador lo verá.' },
   };
 
@@ -49,6 +52,14 @@
     return end > afternoon ? end : afternoon;
   }
 
+  // "Hoy toca": 10:30, o 1 h antes de la sesión si tiene hora antes de las 11:30 (nunca antes de las 08:00).
+  function morningAt(item) {
+    const at = timeOn(item.date, MORNING);
+    if (!item.time) return at;
+    const before = timeOn(item.date, item.time); before.setMinutes(before.getMinutes() - 60);
+    const earliest = timeOn(item.date, '08:00');
+    return before < at ? (before > earliest ? before : earliest) : at;
+  }
   function todayIso() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
   function addDays(iso, n) { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
   // Próximos huecos para recordar algo pendiente: hoy 19:00 y mañana 13:00 y 19:00 (solo los que aún no han pasado, máx. 3).
@@ -90,6 +101,18 @@
       extra: { runflow_action: ACTION, key: item.key, kind: item.kind, day: item.date },
     });
     const notifications = items.map(item => ({ item, at: reminderAt(item) })).filter(({ at }) => at > now).map(({ item, at }) => notification(item, at));
+    // Por la mañana, cada sesión de fuerza o técnica que toca ese día (hasta 14 días vista).
+    items.filter(item => item.kind === 'strength' && item.date >= todayIso()).forEach(item => {
+      const at = morningAt(item);
+      if (at <= now) return;
+      notifications.push({
+        id: notificationId(`${item.key}|today`),
+        title: `RunFlow · Hoy toca: ${item.title || 'sesión'}`,
+        body: `${Number(item.duration_min) ? `${item.duration_min} min. ` : ''}Ábrela y sigue los pasos. Hazla si estás recuperado, sin dolor y con ganas.`,
+        schedule: { at, allowWhileIdle: true },
+        extra: { runflow_action: TODAY_ACTION, key: item.key, kind: item.kind, day: item.date },
+      });
+    });
     // Lo que ya pasó y sigue sin valorar (hasta 7 días): se recuerda en los próximos huecos (hoy 19:00, mañana 13:00 y 19:00).
     const late = items.filter(item => item.pending && reminderAt(item) <= now && item.date >= addDays(todayIso(), -7));
     const slots = catchUpSlots(now);
@@ -97,7 +120,7 @@
     try {
       // Se cancelan los avisos anteriores de valoración (sesiones movidas, canceladas o ya valoradas) y se vuelven a crear.
       const pending = await LocalNotifications.getPending();
-      const old = (pending?.notifications || []).filter(n => n?.extra?.runflow_action === ACTION).map(n => ({ id: n.id }));
+      const old = (pending?.notifications || []).filter(n => [ACTION, TODAY_ACTION].includes(n?.extra?.runflow_action)).map(n => ({ id: n.id }));
       if (old.length) await LocalNotifications.cancel({ notifications: old });
       if (notifications.length) await LocalNotifications.schedule({ notifications });
     } catch (error) {
@@ -116,12 +139,18 @@
         setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-questionnaire', { detail: { id: extra.questionnaire_id } })), 250);
         return;
       }
+      if (extra?.runflow_action === TODAY_ACTION) {
+        // "Hoy toca": abre la sesión paso a paso.
+        setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-football-session', { detail: { key: extra.key } })), 250);
+        return;
+      }
       if (extra?.runflow_action !== ACTION) return;
       setTimeout(() => document.dispatchEvent(new CustomEvent('runflow:open-football-rate', { detail: { key: extra.key, kind: extra.kind } })), 250);
     };
     // Oyente compartido (runflow-notification-owner.js) para no perder el toque si la app se abre desde el aviso.
     if (window.RunFlowNotificationOwner?.onAction) {
       window.RunFlowNotificationOwner.onAction(ACTION, open);
+      window.RunFlowNotificationOwner.onAction(TODAY_ACTION, open);
       window.RunFlowNotificationOwner.onAction('questionnaire_reminder', open);
       return;
     }

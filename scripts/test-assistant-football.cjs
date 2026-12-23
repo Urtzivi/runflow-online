@@ -73,3 +73,29 @@ test('valoraciones: lee logs y programa del atleta',async()=>{
   assert.equal(r.partidos_sin_valorar.length,0);
   const tool=MCP_TOOLS.find(t=>t.name==='get_football_feedback');assert.equal(tool.annotations.readOnlyHint,true);
 });
+
+// ---------- plan de fútbol: leer y meter sesiones (apply_football_plan) ----------
+test('mete bloques y sesiones con fecha y quita lo de la semana tipo ese día',()=>{
+  const r=football.applyPlanChanges(program,{
+    blocks:[{id:'navidad-a',name:'A · Técnica y velocidad',format:'sets',stations:[{name:'Calentamiento',work:'7 min',sets:1},{name:'Aceleración',work:'10 m',sets:3,rest_sec:60}]}],
+    add_events:[{date:'2026-11-12',kind:'strength',strength_id:'navidad-a',duration_min:35},{date:'2026-11-12',kind:'cancel',cancel_kind:'football_training'}],
+  },'2026-11-09');
+  assert.deepEqual(r.errors,[]);
+  assert.deepEqual(r.bloques,['navidad-a']);
+  const plan=football.planFromProgram(r.program,'2026-11-12','2026-11-12');
+  assert.deepEqual(plan.dias[0].sesiones.map(s=>s.titulo),['A · Técnica y velocidad']);
+  assert.equal(plan.dias[0].sesiones[0].duracion_min,35);
+  assert.ok(plan.bloques.some(b=>b.id==='navidad-a'));
+  // El resto del programa se conserva.
+  assert.equal(r.program.schedule.events.filter(e=>e.kind==='match').length,2);
+});
+
+test('no toca días pasados ni acepta bloques que no existen',()=>{
+  const r=football.applyPlanChanges(program,{add_events:[{date:'2026-11-01',kind:'rest'},{date:'2026-11-20',kind:'strength',strength_id:'nada'}],remove_event_ids:['p1']},'2026-11-15');
+  assert.equal(r.errors.length,3);
+});
+
+test('las herramientas del plan de fútbol están en el conector',()=>{
+  const names=MCP_TOOLS.map(t=>t.name);
+  assert.ok(names.includes('get_football_plan'));assert.ok(names.includes('apply_football_plan'));
+});
