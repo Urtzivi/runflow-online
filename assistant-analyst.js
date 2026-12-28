@@ -4,6 +4,8 @@
 // (con el mismo motor que usa el Coach: efecto del entrenamiento, bloques,
 // cumplimiento). El agente los interpreta y redacta el informe; nunca inventa
 // números, todo lo que cita sale de aquí.
+const Coaching = require('./assistant-coaching');
+const { feedbackFromLog } = require('./assistant-football');
 const I = require('./public/js/athlete-insights.js');
 const TE = require('./public/js/training-effect.js');
 
@@ -169,6 +171,7 @@ async function sessionAnalysis({ sb, detail, proposals }, coachId, athleteId, ac
   ]);
   const week = await weekContext(sb, athleteId, date, props);
   const facts = sessionFacts(d, { athlete: athlete[0] || { id: athleteId }, week, checkin: checkinFor(logs, date) });
+  facts.decision_entrenador = Coaching.sessionDecision(facts);
   delete facts._effect;
   return facts;
 }
@@ -198,16 +201,17 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
   const weekStart = monday(String(weekStartRaw || '').slice(0, 10));
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw Object.assign(new Error('week_start debe ser YYYY-MM-DD.'), { status: 400 });
   const weekEnd = addDays(weekStart, 6);
-  const [athlete, weekRows, acts, logs, props, drafts, history, metrics] = await Promise.all([
+  const [athlete, weekRows, acts, logRows, props, drafts, history, metrics] = await Promise.all([
     sb('athletes', `id=eq.${enc(athleteId)}&select=id,display_name&limit=1`),
     sb('training_weeks', `athlete_id=eq.${enc(athleteId)}&week_start=eq.${weekStart}&select=id,week_start,title,week_type,coach_comment,target_load,status&limit=1`),
     sb('activities', `athlete_id=eq.${enc(athleteId)}&activity_date=gte.${weekStart}&activity_date=lt.${addDays(weekEnd, 1)}&select=*&order=activity_date.asc`),
-    logsBetween(sb, athleteId, weekStart, weekEnd).catch(() => []),
+    logsBetween(sb, athleteId, weekStart, weekEnd).catch(() => null),
     proposals(coachId).catch(() => []),
     listDrafts(coachId, { status: 'all', athlete_id: athleteId, kind: 'session', limit: 200 }).catch(() => []),
     sb('activities', `athlete_id=eq.${enc(athleteId)}&activity_date=gte.${addDays(weekStart, -28)}&activity_date=lt.${addDays(weekEnd, 1)}&select=activity_date,sport,duration_sec,distance_m,elevation_gain_m,load,raw_summary&order=activity_date.asc`).catch(() => []),
     sb('daily_metrics', `athlete_id=eq.${enc(athleteId)}&metric_date=gte.${addDays(weekStart, -28)}&metric_date=lte.${weekEnd}&select=*&order=metric_date.asc`).catch(() => []),
   ]);
+  const logs = logRows || [];
   const week = weekRows[0] || null;
   const workouts = week ? await sb('workouts', `training_week_id=eq.${enc(week.id)}&select=*&order=workout_date.asc`) : [];
   const context = await weekContext(sb, athleteId, weekStart, props);
@@ -223,7 +227,7 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
     if (effect && effect.available) TE.DOMAINS.forEach(d => { domainMin[d] += effect.minutes[d] || 0; });
     const report = drafts.find(d => String(d.activity_id) === String(a.intervals_activity_id) || String(d.activity_id) === String(a.id));
     sessions.push(clean({
-      fecha: String(a.activity_date).slice(0, 10), nombre: a.name, deporte: a.sport, workout_id: a.workout_id,
+      activity_id: a.id, intervals_id:a.intervals_activity_id, fecha: String(a.activity_date).slice(0, 10), nombre: a.name, deporte: a.sport, workout_id: a.workout_id,
       km: a.distance_m ? r1(a.distance_m / 1000) : null, minutos: a.duration_sec ? Math.round(a.duration_sec / 60) : null, desnivel_m: r0(num(a.elevation_gain_m)), carga: r0(num(a.load)), pulso_medio: r0(num(a.avg_hr)),
       cumplimiento_pct: facts && facts.cumplimiento_pct, efecto: facts && facts.efecto_entrenamiento ? clean({ titular: facts.efecto_entrenamiento.titular, respecto_al_plan: facts.efecto_entrenamiento.respecto_al_plan, estimulos: (facts.efecto_entrenamiento.estimulos || []).filter(s => s.nivel && s.nivel !== 'Sin efecto') }) : null,
       valoracion_atleta: facts && facts.valoracion_atleta, informe_analista: report ? clean({ semaforo: report.semaforo, objetivo_cumplido: report.objetivo_cumplido, efecto_principal: report.efecto_principal, resumen: report.resumen }) : null,
@@ -242,10 +246,13 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
   for (const log of logs) {
     const c = checkinOf(log); if (c) { if (c.date >= weekStart && c.date <= weekEnd) checkins.push(c); continue; }
     if (isInternalLog(log)) continue;
+    const footballEntry = log.comment?.startsWith('RF_FOOTBALL|') ? feedbackFromLog(log) : null;
+    const observedDate = footballEntry?.fecha || String(log.created_at || '').slice(0, 10);
+    if (observedDate < weekStart || observedDate > weekEnd) continue;
     if (num(log.rpe)) rpes.push(num(log.rpe));
     if (num(log.pain) !== null) pains.push(num(log.pain));
-    const text = String(log.comment || '').replace(/^RUNFLOW_[A-Z_]+:.*/, '').trim();
-    if (text) comments.push(clean({ fecha: String(log.created_at).slice(0, 10), rpe: num(log.rpe), molestias: num(log.pain), zona: log.pain_area || null, comentario: text.slice(0, 600) }));
+    const text = String(footballEntry ? footballEntry.comentario || '' : log.comment || '').replace(/^RUNFLOW_[A-Z_]+:.*/, '').trim();
+    if (text) comments.push(clean({ id:log.id, fecha: observedDate, rpe: num(log.rpe), molestias: num(log.pain), zona: log.pain_area || null, comentario: text.slice(0, 600) }));
   }
   const evo = I.weeklyEvolution(history, weekEnd, 5).weeks.map(w => ({ lunes: w.week_start, km: w.km, minutos: Math.round(w.duration_sec / 60), desnivel_m: w.elevation_m, carga: w.load, sesiones: w.sessions, min_suave: Math.round(w.zone_easy_sec / 60), min_medio: Math.round(w.zone_mid_sec / 60), min_duro: Math.round(w.zone_hard_sec / 60) }));
   const weekMetrics = metrics.filter(m => String(m.metric_date).slice(0, 10) >= weekStart);
@@ -253,6 +260,7 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
   const avg = (rows, k) => { const v = rows.map(r => num(r[k])).filter(x => x !== null); return v.length ? r1(v.reduce((s, x) => s + x, 0) / v.length) : null; };
 
   const gaps = [];
+  if (!logRows) gaps.push('No se pudieron leer los registros manuales.');
   if (!week) gaps.push('No hay semana planificada en el calendario para estas fechas.');
   if (!acts.length) gaps.push('No hay actividades registradas esta semana.');
   if (!rpes.length) gaps.push('El atleta no ha valorado ninguna sesión esta semana.');
@@ -268,6 +276,8 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
     efecto_acumulado_min: Object.fromEntries(TE.DOMAINS.map(d => [TE.DOMAIN_LABEL[d], r1(domainMin[d])])),
     sesiones_planificadas: planned,
     actividades: sessions,
+    fuentes_de_carga: Coaching.evidence(acts, logs, workouts, weekStart, weekEnd),
+    alcance_de_carga: 'El total suma las cargas disponibles de la tabla de actividades. Los registros manuales se identifican por separado y las cargas estimadas son orientativas.',
     sensaciones: clean({ rpe_medio: rpes.length ? r1(rpes.reduce((s, x) => s + x, 0) / rpes.length) : null, molestias_max: pains.length ? Math.max(...pains) : null, comentarios: comments }),
     chequeos_diarios: checkins,
     recuperacion: clean({ sueno_h_semana: avg(weekMetrics, 'sleep_hours'), sueno_h_4_semanas_antes: avg(baseMetrics, 'sleep_hours'), vfc_semana: avg(weekMetrics, 'hrv'), vfc_4_semanas_antes: avg(baseMetrics, 'hrv'), pulso_reposo_semana: avg(weekMetrics, 'resting_hr'), pulso_reposo_antes: avg(baseMetrics, 'resting_hr'), forma_tsb_final: weekMetrics.length ? r0(num(weekMetrics[weekMetrics.length - 1].form)) : null }),
@@ -277,3 +287,4 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
 }
 
 module.exports = { sessionFacts, sessionAnalysis, sessionsToAnalyze, weekReview, weekContext, checkinOf, addDays, monday };
+

@@ -67,7 +67,7 @@
     let box = $('#rqHome');
     if (!box) { box = document.createElement('div'); box.id = 'rqHome'; const hero = home.querySelector('.hero'); hero ? hero.after(box) : home.prepend(box); }
     const pending = state.list.filter(q => q.status === 'pending');
-    box.innerHTML = pending.map(q => `<button class="rq-card" data-rq-open="${esc(q.id)}"><span class="ic">📝</span><span><b>${esc(q.title)}</b><small>Tu entrenador te ha enviado ${q.questions.length} preguntas · unos 3 minutos</small></span><span class="go">›</span></button>`).join('');
+    box.innerHTML = pending.map(q => `<button class="rq-card" data-rq-open="${esc(q.id)}"><span class="ic">📝</span><span><b>${esc(q.title)}</b><small>${q.followup_source?'Una pregunta sobre tu última sesión comparable':'Tu entrenador te ha enviado '+q.questions.length+' preguntas · unos 3 minutos'}</small></span><span class="go">›</span></button>`).join('');
   }
   async function refresh() {
     try { state.list = (await api('/api/athlete/questionnaires')).questionnaires || []; renderHomeCard(); }
@@ -261,3 +261,4 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
+

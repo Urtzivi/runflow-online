@@ -238,3 +238,22 @@ async function buildWeekEdit(db, athleteId, body, today, verify) {
 }
 
 module.exports = { ACTIONS, applyChanges, newFailures, signature, cleanFields, weekSessions, buildWeekEdit, loadWeek };
+
+
+// A read-only preview. Applying the choice goes through buildWeekEdit again at the time of approval.
+async function compareOptions(db, athleteId, body, today, verify) {
+  const start = weekStartOf(body.week_start);
+  if (!Array.isArray(body.options) || body.options.length !== 2) throw bad('Se necesitan dos alternativas.');
+  const {week,workouts,doneIds} = await loadWeek(db,athleteId,start);
+  if (!week || addDays(start,6)<today) throw bad('Se necesita una semana vigente en el calendario.');
+  const candidates = [];
+  for (const option of body.options) {
+    if (!option || !safe(option.title,160) || !safe(option.benefit,500) || !safe(option.tradeoff,500) || !Array.isArray(option.changes) || option.changes.length>30) throw bad('Indica título, estímulo conservado, renuncia y cambios para cada opción.');
+    const {workouts:after,summary,errors} = applyChanges({weekStart:start,today,current:workouts,doneIds,changes:option.changes});
+    const check = errors.length ? null : await verify(after);
+    const total = after.reduce((n,w)=>n+Number(w.planned_duration_min||0),0);
+    candidates.push({titulo:safe(option.title,160),conserva:safe(option.benefit,500),renuncia:safe(option.tradeoff,500),viable:!errors.length && check?.ok===true,errores:errors,verificacion:check,minutos:total,cambios:summary,semana:after.map(w=>({id:w.id,fecha:w.workout_date,titulo:w.title,minutos:w.planned_duration_min})),changes:option.changes});
+  }
+  return {week_start:start,opciones:candidates,nota:'Elige solo entre las viables. Una lista vacía conserva el calendario. Tras elegir, propose_week_changes vuelve a verificar la opción.'};
+}
+module.exports.compareOptions = compareOptions;

@@ -9,6 +9,8 @@ const { detailedBlocks } = require('./session-comparison-metrics');
 const planner = require('./assistant-planner');
 const weekEdit = require('./assistant-week-edit');
 const analyst = require('./assistant-analyst');
+const coaching = require('./assistant-coaching');
+const followup = require('./assistant-followup');
 const football = require('./assistant-football');
 const questionnaires = require('./questionnaire-api');
 const questionnaireTemplates = require('./public/js/runflow-questionnaires.js');
@@ -36,7 +38,7 @@ const DRAFT_LOCKED = ['approved', 'sent'];
 const DRAFT_GOAL = ['si', 'parcial', 'no', 'sin_plan'];
 const DRAFT_TOOLS = ['create_week_proposal', 'create_feedback_draft', 'create_season_proposal', 'propose_week_changes'];
 const ALLOWED_SCOPES = ['read', 'draft', 'apply'];
-const APPLY_TOOLS = ['apply_week_changes', 'remove_race', 'set_run_zones', 'apply_football_plan'];
+const APPLY_TOOLS = ['schedule_session_followup', 'apply_week_changes', 'remove_race', 'set_run_zones', 'apply_football_plan'];
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -190,6 +192,9 @@ async function listDrafts(coachId,filters={},db=sb){const rows=await db('workout
 const analystDeps={sb,listDrafts:(coachId,filters)=>listDrafts(coachId,filters),proposals:coachId=>proposals(coachId),detail:(coachId,athleteId,externalId)=>{const fn=globalThis.__runflowActivityDetail;if(!fn)throw Object.assign(new Error('RunFlow no puede leer el detalle de la actividad ahora mismo.'),{status:503});return fn(coachId,athleteId,externalId)}};
 
 const MCP_TOOLS=[
+  {name:'get_course_readiness',description:'Compara el perfil GPX de una edición con tramos observados en las carreras recientes. Incluye la cobertura y las actividades que sustentan cada coincidencia.',inputSchema:{type:'object',properties:{athlete_id:{type:'string'},goal_id:{type:'string'}},required:['athlete_id','goal_id'],additionalProperties:false},annotations:{readOnlyHint:true}},
+  {name:'compare_week_options',description:'Simula dos alternativas sin cambiar el calendario. En cada una explica estímulo conservado y renuncia. changes usa el formato de propose_week_changes; [] conserva la semana. Recomienda entre opciones viables según fase, objetivo y preferencia del atleta.',inputSchema:{type:'object',properties:{athlete_id:{type:'string'},week_start:{type:'string'},semaforo:{type:'string',enum:DRAFT_LIGHTS},options:{type:'array',minItems:2,maxItems:2,items:{type:'object',properties:{title:{type:'string'},benefit:{type:'string'},tradeoff:{type:'string'},changes:{type:'array',items:{type:'object'}}},required:['title','benefit','tradeoff','changes']}}},required:['athlete_id','week_start','semaforo','options']},annotations:{readOnlyHint:true}},
+  {name:'schedule_session_followup',description:'A petición del entrenador, programa una sola pregunta sobre una sensación tras la próxima sesión comparable. Usa el UUID RunFlow de la actividad. La respuesta se consulta en get_questionnaires y en el análisis semanal.',inputSchema:{type:'object',properties:{athlete_id:{type:'string'},activity_id:{type:'string'},question:{type:'string',maxLength:400},coach_confirmation:{type:'string'}},required:['athlete_id','activity_id','question','coach_confirmation']},annotations:{readOnlyHint:false}},
   {name:'list_athletes',description:'Lista los deportistas activos que gestiona el entrenador.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
   {name:'get_daily_report',description:'Obtiene la sesión planificada, actividad realizada y feedback de un deportista para una fecha.',inputSchema:{type:'object',properties:{athlete_id:{type:'string'},date:{type:'string',description:'Fecha YYYY-MM-DD; si se omite usa hoy en Europe/Madrid.'}},required:['athlete_id'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false}},
   {name:'create_week_proposal',description:'Crea una propuesta semanal para revisión del entrenador. planned_load va en la escala de Intervals (1 h al umbral ≈ 100; rodaje suave ≈ 0,9 por minuto; fuerza 60 min ≈ 33 a RPE 5 y 44 a RPE 8, un día de fuerza muy duro no pasa de ~45); si mandas minutos × RPE se convierte solo. Nunca publica ni modifica directamente el calendario. Pasa por el Verificador (fechas de la semana, días libres, minutos por día, nada duro dos días seguidos, semáforo rojo sin sesiones duras): si falla no se guarda y devuelve los fallos. Parte de get_week_plan_base. '+blocksLib.BLOCKS_HELP+'',inputSchema:{type:'object',properties:{athlete_id:{type:'string'},week_start:{type:'string'},title:{type:'string'},reason:{type:'string'},week_type:{type:'string'},coach_comment:{type:'string'},target_load:{type:'number'},semaforo:{type:'string',enum:DRAFT_LIGHTS,description:'Semáforo del Analista para esta semana. En rojo no se admiten sesiones duras.'},objetivo_atleta:{type:'string',description:'UNA frase muy corta (máx. 140 caracteres) que verá el atleta en su app: qué buscamos esta semana. Ej.: "Esta semana buscamos mejorar la eficiencia en cuestas."'},objetivo_coach:{type:'string',description:'Para el entrenador, explicado a fondo: qué buscamos esta semana y por qué (fase, tipo de semana, qué se trabaja, qué esperamos conseguir, cómo encaja con el análisis de la semana anterior y qué vigilar).'},workouts:{type:'array',items:{type:'object'}}},required:['athlete_id','week_start','title','reason','objetivo_atleta','objetivo_coach','workouts'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
@@ -228,13 +233,39 @@ async function handleMcp(req,res,url){const key=url.searchParams.get('key')||'';
   if(message.method==='tools/call'){
     const name=message.params?.name,args=message.params?.arguments||{},scope=APPLY_TOOLS.includes(name)?'apply':DRAFT_TOOLS.includes(name)?'draft':'read';
     const session=await assistantSession(req,scope,key);
+    if (['get_course_readiness','compare_week_options','schedule_session_followup'].includes(name)) {
+      const athleteId = safe(args.athlete_id,80);
+      await coachAthlete(session.coach_user_id,athleteId);
+      let result;
+      if (name==='get_course_readiness') {
+        let apiKey;
+        result = await coaching.courseComparison(sb,athleteId,args.goal_id,localDate(),async externalId=>{
+          if (apiKey===undefined) apiKey=await intervalsKey(athleteId);
+          if (!apiKey) return [];
+          return intervalsStreams(await intervalsJson(apiKey,'/activity/'+encodeURIComponent(externalId)+'/streams.json?types=latlng,altitude,fixed_altitude'));
+        });
+      } else if (name==='compare_week_options') {
+        if (!DRAFT_LIGHTS.includes(args.semaforo)) throw badRequest('Indica el semáforo vigente del atleta.');
+        const zones=await zonesOrNull(athleteId);
+        result=await weekEdit.compareOptions(sb,athleteId,args,localDate(),workouts=>planner.verifyWeekProposal(sb,athleteId,args.week_start,workouts,args.semaforo,zones));
+      } else {
+        if (!safe(args.coach_confirmation,1000)) throw badRequest('Falta la confirmación del entrenador para enviar la pregunta.');
+        result=await followup.schedule(sb,session.coach_user_id,athleteId,args);
+      }
+      await audit(session,name,{athlete_id:athleteId,reference:result.id||args.goal_id||args.week_start});
+      sendJson(res,200,mcpResult(id,result));return true;
+    }
     if(name==='list_athletes'){const rows=await athletes(session.coach_user_id);await audit(session,'mcp_athletes_read',{count:rows.length});sendJson(res,200,mcpResult(id,{athletes:rows}));return true}
     if(name==='get_daily_report'){const report=await dailyReport(session.coach_user_id,safe(args.athlete_id,80),args.date);await audit(session,'mcp_daily_report_read',{athlete_id:args.athlete_id,date:report.date});sendJson(res,200,mcpResult(id,report));return true}
     if(name==='create_week_proposal'){const athleteId=safe(args.athlete_id,80);const proposal=await createProposal(session,athleteId,args);sendJson(res,200,proposal.rejected?mcpRejected(id,proposal):mcpResult(id,{proposal}));return true}
-    if(name==='get_planning_context'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const context=await planner.planningContext(sb,athleteId,localDate());context.forma=await formaActual(athleteId,localDate());context.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId));await audit(session,'mcp_planning_context_read',{athlete_id:athleteId});sendJson(res,200,mcpResult(id,context));return true}
+    if(name==='get_planning_context'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const context=await planner.planningContext(sb,athleteId,localDate());context.metodo=coaching.METHOD;context.perfiles_de_carrera=await courseIndex(athleteId);context.forma=await formaActual(athleteId,localDate());context.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId));await audit(session,'mcp_planning_context_read',{athlete_id:athleteId});sendJson(res,200,mcpResult(id,context));return true}
     if(name==='preview_season_plan'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);sendJson(res,200,mcpResult(id,await planner.previewSeason(sb,athleteId,args,localDate())));return true}
     if(name==='create_season_proposal'){const result=await createSeasonProposal(session,safe(args.athlete_id,80),args);sendJson(res,200,result.rejected?mcpRejected(id,result):mcpResult(id,result));return true}
-    if(name==='get_week_plan_base'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);sendJson(res,200,mcpResult(id,await planner.weekBase(sb,athleteId,args.week_start,localDate())));return true}
+    if(name==='get_week_plan_base'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const base=await planner.weekBase(sb,athleteId,args.week_start,localDate());
+      const prev=addDays(args.week_start,-7);
+      const reviews=await listDrafts(session.coach_user_id,{athlete_id:athleteId,kind:'week',status:'all',limit:200});
+      const report=reviews.find(d=>d.week_start===prev && d.status!=='rejected');
+      sendJson(res,200,mcpResult(id,{...base,metodo:coaching.METHOD,informe_anterior:report?{id:report.id,semana:prev,semaforo:report.semaforo,hechos:report.hechos,resumen:report.resumen,informe:report.informe_coach}:null,si_falta_informe:'Consulta get_week_review de la semana anterior antes de decidir.',perfiles_de_carrera:await courseIndex(athleteId)}));return true}
     if(name==='get_football_matches'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await football.footballMatches(sb,athleteId,args,localDate());await audit(session,'mcp_football_matches_read',{athlete_id:athleteId,count:result.partidos.length});sendJson(res,200,mcpResult(id,result));return true}
     if(name==='get_questionnaires'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const items=await questionnaires.listForAthlete(sb,athleteId);await audit(session,'mcp_questionnaires_read',{athlete_id:athleteId,count:items.length});sendJson(res,200,mcpResult(id,{cuestionarios:items.map(questionnaires.readable)}));return true}
     if(name==='send_questionnaire'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await questionnaires.assign(sb,session.coach_user_id,athleteId,safe(args.template_id,80));await audit(session,'mcp_questionnaire_sent',{athlete_id:athleteId,questionnaire_id:result.item.id,created:result.created});sendJson(res,200,mcpResult(id,{enviado:true,nuevo:result.created,cuestionario:questionnaires.readable(result.item)}));return true}
@@ -246,8 +277,13 @@ async function handleMcp(req,res,url){const key=url.searchParams.get('key')||'';
     if(name==='apply_week_changes'){const result=await applyWeekEdit(session,safe(args.athlete_id,80),args);sendJson(res,200,result.rejected?mcpRejected(id,result):mcpResult(id,result));return true}
     if(name==='create_feedback_draft'){const result=await createDraft(session,safe(args.athlete_id,80),args);sendJson(res,200,mcpResult(id,result));return true}
     if(name==='list_sessions_to_analyze'){const rows=await athletes(session.coach_user_id);const result=await analyst.sessionsToAnalyze(analystDeps,session.coach_user_id,rows,args.days,localDate());await audit(session,'mcp_sessions_to_analyze_read',{pending:result.pendientes.length});sendJson(res,200,mcpResult(id,result));return true}
-    if(name==='get_session_analysis'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await analyst.sessionAnalysis(analystDeps,session.coach_user_id,athleteId,safe(args.activity_id,80));if(result&&typeof result==='object'&&!result.error){result.forma_actual=await formaActual(athleteId,localDate());result.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId))}await audit(session,'mcp_session_analysis_read',{athlete_id:athleteId,activity_id:args.activity_id});sendJson(res,200,mcpResult(id,result));return true}
-    if(name==='get_week_review'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await analyst.weekReview(analystDeps,session.coach_user_id,athleteId,args.week_start);if(result&&typeof result==='object')result.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId));await audit(session,'mcp_week_review_read',{athlete_id:athleteId,week_start:result.semana.del});sendJson(res,200,mcpResult(id,result));return true}
+    if(name==='get_session_analysis'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await analyst.sessionAnalysis(analystDeps,session.coach_user_id,athleteId,safe(args.activity_id,80));if(result&&typeof result==='object'&&!result.error){result.metodo=coaching.METHOD.sesion+' '+coaching.METHOD.prudencia;result.forma_actual=await formaActual(athleteId,result.actividad.fecha);result.fecha_de_forma=result.actividad.fecha;result.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId));result.nota_zonas='Zonas de perfil vigentes hoy. Para juzgar la sesión histórica usa los cortes y el objetivo asociados a esa actividad.'}await audit(session,'mcp_session_analysis_read',{athlete_id:athleteId,activity_id:args.activity_id});sendJson(res,200,mcpResult(id,result));return true}
+    if(name==='get_week_review'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await analyst.weekReview(analystDeps,session.coach_user_id,athleteId,args.week_start);if(result&&typeof result==='object'){
+      result.zonas=zonesLib.intensityGuide(await zonesOrNull(athleteId));
+      result.metodo=coaching.METHOD.semana+' '+coaching.METHOD.prudencia;
+      result.seguimientos=(await questionnaires.listForAthlete(sb,athleteId)).filter(q=>q.followup_source && q.assigned_at?.slice(0,10)<=result.semana.al).map(q=>
+        questionnaires.readable(q.answered_at?.slice(0,10)>result.semana.al ? {...q,status:'pending',answers:null,answered_at:null}:q));
+    }await audit(session,'mcp_week_review_read',{athlete_id:athleteId,week_start:result.semana.del});sendJson(res,200,mcpResult(id,result));return true}
     if(name==='list_races'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await races.listRaces(sb,athleteId,localDate());await audit(session,'mcp_races_read',{athlete_id:athleteId});sendJson(res,200,mcpResult(id,result));return true}
     if(name==='remove_race'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await races.removeRace(sb,athleteId,args,localDate());await audit(session,'race_removed',{athlete_id:athleteId,removed:result.removed,coach_confirmation:safe(args.coach_confirmation,1000)});sendJson(res,200,mcpResult(id,result));return true}
     if(name==='get_run_zones'){const athleteId=safe(args.athlete_id,80);await coachAthlete(session.coach_user_id,athleteId);const result=await runZones(athleteId);await audit(session,'mcp_run_zones_read',{athlete_id:athleteId});sendJson(res,200,mcpResult(id,result));return true}
@@ -258,8 +294,24 @@ async function handleMcp(req,res,url){const key=url.searchParams.get('key')||'';
   sendJson(res,200,{jsonrpc:'2.0',id,error:{code:-32601,message:'Método MCP no encontrado.'}});return true
 }
 
+async function courseIndex(athleteId) {
+  const rows=await sb('workout_templates','athlete_id=eq.'+encodeURIComponent(athleteId)+'&category=eq.'+coaching.COURSE+'&select=id,name,template_data');
+  return rows.map(r=>({goal_id:r.id,carrera:r.name,edicion:r.template_data.edicion,consulta:'get_course_readiness'}));
+}
 async function handle(req,res,url){const path=url.pathname,method=req.method||'GET';if(path==='/mcp')return handleMcp(req,res,url);if(!path.startsWith('/api/assistant/')&&!path.startsWith('/api/coach/assistant'))return false;
   if(path==='/api/coach/assistant-access'){const session=await coachSession(req,res);if(method==='GET'){sendJson(res,200,{credentials:await listCredentials(session.user.id)});return true}if(method==='POST'){sendJson(res,201,await createCredential(session,await readJson(req)));return true}}
+  const courseRoute=path.match(/^\/api\/coach\/assistant-course\/([^/]+)(?:\/([^/]+))?$/);
+  if(courseRoute){
+    const session=await coachSession(req,res),athleteId=decodeURIComponent(courseRoute[1]);
+    await coachAthlete(session.user.id,athleteId);
+    if(method==='GET' && !courseRoute[2]) {
+      const goals=await sb('goals','athlete_id=eq.'+encodeURIComponent(athleteId)+'&status=eq.active&select=id,name,goal_date&order=goal_date.asc');
+      sendJson(res,200,{goals});return true;
+    }
+    if(method==='POST' && courseRoute[2]) {
+      sendJson(res,200,await coaching.saveCourse(sb,session.user.id,athleteId,decodeURIComponent(courseRoute[2]),await readJson(req)));return true;
+    }
+  }
   let match=path.match(/^\/api\/coach\/assistant-access\/([^/]+)$/);if(match&&method==='PATCH'){const session=await coachSession(req,res);const body=await readJson(req);sendJson(res,200,await setApply(session.user.id,decodeURIComponent(match[1]),body.apply===true));return true}
   if(match&&method==='DELETE'){const session=await coachSession(req,res);await revokeCredential(session.user.id,decodeURIComponent(match[1]));sendJson(res,200,{ok:true});return true}
   if(path==='/api/coach/assistant-proposals'&&method==='GET'){const session=await coachSession(req,res);sendJson(res,200,{proposals:await proposals(session.user.id,url.searchParams.get('status'))});return true}
@@ -279,3 +331,4 @@ const previousCreateServer=http.createServer;
 http.createServer=function assistantApiCreateServer(listener){return previousCreateServer.call(http,async(req,res)=>{try{const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);if(await handle(req,res,url))return}catch(error){if(!res.headersSent){sendJson(res,error.status||500,{error:error.message||'Error interno de Asistente RunFlow.'});return}console.error('[assistant-api]',error)}return listener(req,res)})};
 
 module.exports={cleanDraft,draftKey,saveDraft,filterDrafts,listDrafts,MCP_TOOLS,handleMcp};
+

@@ -13,6 +13,13 @@ function panel(target){let el=q('#runflowAssistantPanel');if(el){if(target&&el.p
     <div class="actions"><button id="assistantCreateAccess" class="btn primary" type="button">Crear credencial</button><button id="assistantRefresh" class="btn secondary" type="button">Actualizar</button></div>
     <div id="assistantTokenBox" class="form-section hidden"><strong>Credencial creada</strong><p class="muted small">Se muestra una sola vez. No la envíes por correo ni la pegues en conversaciones.</p><textarea id="assistantToken" readonly rows="4"></textarea><button id="assistantCopyToken" class="btn soft small" type="button">Copiar credencial</button><p class="muted small">Dirección del conector: en Claude, Ajustes › Conectores › Añadir conector personalizado, y pégala como URL (también vale para ChatGPT, autenticación: ninguna). Lleva la credencial dentro: trátala igual que la credencial.</p><textarea id="assistantMcpUrl" readonly rows="3"></textarea><button id="assistantCopyMcpUrl" class="btn soft small" type="button">Copiar dirección del conector</button></div>
     <div><h3>Credenciales activas</h3><div id="assistantCredentials" class="stack"><span class="muted small">Cargando…</span></div></div>
+    <details id="assistantCourse"><summary>Recorrido de la carrera objetivo</summary>
+      <div class="stack"><label>Carrera del deportista seleccionado <select id="courseGoal"></select></label>
+      <label>Edición o fecha <input id="courseEdition" maxlength="100"></label>
+      <label>Terreno o tecnicidad, si los conoces <input id="courseTerrain" maxlength="300"></label>
+      <label>Recorrido con altitud <input id="courseFile" type="file" accept=".gpx,application/gpx+xml"></label>
+      <button id="courseSave" type="button" class="btn secondary">Guardar perfil GPX</button>
+      <span id="courseStatus" role="status"></span></div></details>
     <div><h3>Propuestas pendientes</h3><div id="assistantProposals" class="stack"><span class="muted small">Cargando…</span></div></div>
     <div><h3>Últimos cambios aplicados por Claude</h3><div id="assistantApplied" class="stack"><span class="muted small">Cargando…</span></div></div>
   </div>`;view.appendChild(el);bind();return el}
@@ -40,7 +47,49 @@ async function createAccess(){const button=q('#assistantCreateAccess');button.di
 async function revoke(id){try{await assistantApi(`/api/coach/assistant-access/${encodeURIComponent(id)}`,{method:'DELETE'});toast('Credencial revocada.');await load()}catch(error){toast(error.message,'error')}}
 async function reject(id){try{await assistantApi(`/api/coach/assistant-proposals/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({status:'rejected'})});toast('Propuesta rechazada.');await load()}catch(error){toast(error.message,'error')}}
 async function apply(id){try{const data=await assistantApi('/api/coach/assistant-proposals?status=proposed'),proposal=(data.proposals||[]).find(x=>String(x.id)===String(id));if(!proposal)throw new Error('La propuesta ya no está pendiente.');if(proposal.kind==='week_edit'){if(await applyWeekEdit(proposal)){await load();try{if(String(athleteId())===String(proposal.athlete_id))await loadAthlete(proposal.athlete_id)}catch{}}return}const selected=proposal.athlete_id;const weekStart=proposal.week?.week_start||proposal.week_start;const end=new Date(`${weekStart}T12:00:00Z`);end.setUTCDate(end.getUTCDate()+6);const newest=end.toISOString().slice(0,10);const calendar=await assistantApi(`/api/coach/athletes/${encodeURIComponent(selected)}/calendar?oldest=${weekStart}&newest=${newest}`);const existing=(calendar.weeks||[]).find(x=>String(x.week_start).slice(0,10)===weekStart);if(existing?.status==='published')throw new Error('Esa semana ya está publicada. El asistente no puede sobrescribirla.');await assistantApi(`/api/coach/athletes/${encodeURIComponent(selected)}/week`,{method:'PUT',body:JSON.stringify({...proposal.week,status:'draft'})});await assistantApi(`/api/coach/assistant-proposals/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({status:'approved'})});if(!approvedNow.some(x=>String(x.athlete_id)===String(selected)&&x.week_start===weekStart))approvedNow.push({athlete_id:selected,week_start:weekStart});toast('Propuesta aprobada y guardada como borrador. Falta publicarla: Atletas › Planificación › Publicar semana.');await load();try{if(String(athleteId())===String(selected))await loadAthlete(selected)}catch{}}catch(error){toast(error.message,'error')}}
-function bind(){q('#assistantCreateAccess').onclick=createAccess;q('#assistantRefresh').onclick=()=>load().catch(e=>toast(e.message,'error'));q('#assistantCopyToken').onclick=async()=>{try{await navigator.clipboard.writeText(q('#assistantToken').value);toast('Credencial copiada.')}catch{toast('No se pudo copiar automáticamente.','error')}};q('#assistantCopyMcpUrl').onclick=async()=>{try{await navigator.clipboard.writeText(q('#assistantMcpUrl').value);toast('Dirección copiada.')}catch{toast('No se pudo copiar automáticamente.','error')}};q('#runflowAssistantPanel').addEventListener('click',event=>{const revokeButton=event.target.closest('[data-assistant-revoke]'),applyButton=event.target.closest('[data-assistant-apply]'),rejectButton=event.target.closest('[data-assistant-reject]');if(revokeButton)revoke(revokeButton.dataset.assistantRevoke);if(applyButton)apply(applyButton.dataset.assistantApply);if(rejectButton)reject(rejectButton.dataset.assistantReject)});q('#runflowAssistantPanel').addEventListener('change',async event=>{const box=event.target.closest('[data-assistant-apply-toggle]');if(!box)return;const on=box.checked;try{await assistantApi(`/api/coach/assistant-access/${encodeURIComponent(box.dataset.assistantApplyToggle)}`,{method:'PATCH',body:JSON.stringify({apply:on})});toast(on?'Modo directo activado.':'Modo directo apagado: los cambios llegarán como propuesta.')}catch(error){box.checked=!on;toast(error.message,'error')}})}
+function bindCourse() {
+  const panel=q('#assistantCourse'), select=q('#courseGoal'), status=q('#courseStatus');
+  let loadedFor='', request=0;
+  async function loadGoals() {
+    const id=athleteId(), version=++request;
+    loadedFor=''; select.replaceChildren(); q('#courseFile').value='';
+    q('#courseEdition').value=''; q('#courseTerrain').value='';
+    if(!id){status.textContent='Selecciona un deportista.';return;}
+    status.textContent='Cargando carreras…';
+    try {
+      const data=await assistantApi('/api/coach/assistant-course/'+encodeURIComponent(id));
+      if(version!==request || athleteId()!==id)return;
+      for(const g of data.goals)select.add(new Option([g.name,g.goal_date].filter(Boolean).join(' · '),g.id));
+      loadedFor=id; status.textContent=select.length?'':'Crea primero un objetivo de carrera activo.';
+    }catch(error){if(version===request)status.textContent=error.message;}
+  }
+  panel.ontoggle=()=>{if(panel.open)loadGoals()};
+  document.addEventListener('change',e=>{if(e.target.id==='athleteSelect' && panel.open)loadGoals()});
+  q('#courseSave').onclick=async e=>{
+    const button=e.currentTarget, id=athleteId(), goal=select.value;
+    if(id!==loadedFor){await loadGoals();return;}
+    const file=q('#courseFile').files[0], edition=q('#courseEdition').value.trim(), terrain=q('#courseTerrain').value.trim();
+    if(!goal || !file || !edition){status.textContent='Elige la carrera, indica su edición y selecciona un archivo GPX.';return;}
+    button.disabled=true;
+    try {
+      if(file.size>15*1024*1024)throw new Error('El archivo supera 15 MB.');
+      const xml=new DOMParser().parseFromString(await file.text(),'application/xml');
+      if(xml.getElementsByTagName('parsererror').length)throw new Error('No se pudo leer el GPX.');
+      const tracks=[...xml.getElementsByTagNameNS('*','trkseg')];
+      const groups=tracks.length?tracks:[...xml.getElementsByTagNameNS('*','rte')];
+      const pointTag=tracks.length?'trkpt':'rtept';
+      const segments=groups.map(group=>[...group.getElementsByTagNameNS('*',pointTag)].map(p=>{
+        const alt=p.getElementsByTagNameNS('*','ele')[0]?.textContent?.trim();
+        if(!p.hasAttribute('lat')||!p.hasAttribute('lon'))throw new Error('Hay puntos sin coordenadas.');
+        return [Number(p.getAttribute('lat')),Number(p.getAttribute('lon')),alt?Number(alt):null];
+      }));
+      if(id!==athleteId() || goal!==select.value)throw new Error('La selección ha cambiado. Revisa la carrera.');
+      const data=await assistantApi('/api/coach/assistant-course/'+encodeURIComponent(id)+'/'+encodeURIComponent(goal),{method:'POST',body:JSON.stringify({edition,terrain,segments})});
+      if(id===athleteId())status.textContent='Perfil guardado · '+(data.distance_m/1000).toFixed(1)+' km · '+data.desnivel_observado_m+' m+ · '+data.tramos.length+' tramos destacados.';
+    }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+  };
+}
+function bind(){bindCourse();q('#assistantCreateAccess').onclick=createAccess;q('#assistantRefresh').onclick=()=>load().catch(e=>toast(e.message,'error'));q('#assistantCopyToken').onclick=async()=>{try{await navigator.clipboard.writeText(q('#assistantToken').value);toast('Credencial copiada.')}catch{toast('No se pudo copiar automáticamente.','error')}};q('#assistantCopyMcpUrl').onclick=async()=>{try{await navigator.clipboard.writeText(q('#assistantMcpUrl').value);toast('Dirección copiada.')}catch{toast('No se pudo copiar automáticamente.','error')}};q('#runflowAssistantPanel').addEventListener('click',event=>{const revokeButton=event.target.closest('[data-assistant-revoke]'),applyButton=event.target.closest('[data-assistant-apply]'),rejectButton=event.target.closest('[data-assistant-reject]');if(revokeButton)revoke(revokeButton.dataset.assistantRevoke);if(applyButton)apply(applyButton.dataset.assistantApply);if(rejectButton)reject(rejectButton.dataset.assistantReject)});q('#runflowAssistantPanel').addEventListener('change',async event=>{const box=event.target.closest('[data-assistant-apply-toggle]');if(!box)return;const on=box.checked;try{await assistantApi(`/api/coach/assistant-access/${encodeURIComponent(box.dataset.assistantApplyToggle)}`,{method:'PATCH',body:JSON.stringify({apply:on})});toast(on?'Modo directo activado.':'Modo directo apagado: los cambios llegarán como propuesta.')}catch(error){box.checked=!on;toast(error.message,'error')}})}
 window.RunFlowAssistantPanel={mountReview,mount(target){if(!target)return;panel(target);return load().catch(error=>{const box=q('#assistantCredentials');if(box)box.innerHTML=`<span class="muted small">${esc(error.message)}</span>`})}};
 let bootAttempts=0;
 function boot(){
@@ -52,3 +101,4 @@ function boot(){
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(boot,100),{once:true});else setTimeout(boot,100);
 })();
+

@@ -9,6 +9,12 @@ on:
       - 'public/css/session-blocks.css'
       - 'scripts/test-session-blocks.cjs'
       - 'athlete-link-recovery-hook.js'
+      - 'assistant-coaching.js'
+      - 'assistant-followup.js'
+      - 'assistant-week-edit.js'
+      - 'assistant-analyst.js'
+      - 'scripts/test-assistant-coaching.cjs'
+      - 'questionnaire-api.js'
       - 'assistant-api-hook.js'
       - 'scripts/test-assistant-drafts.cjs'
       - 'assistant-planner.js'
@@ -106,6 +112,8 @@ jobs:
           node --check public/js/load-scale.js
           node --check load-scale-hook.js
           node --test scripts/test-load-scale.cjs
+      - name: Test decisiones de running y trail
+        run: node --test scripts/test-assistant-coaching.cjs scripts/test-assistant-analyst.cjs
       - name: Test assistant feedback drafts
         run: |
           node --check assistant-api-hook.js
@@ -132,3 +140,4 @@ jobs:
           node --check public/js/coach-v10-calendar-planner.js
       - name: Validate season calendar planner
         run: node scripts/validate-v10-calendar-planner.mjs
+
