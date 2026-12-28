@@ -17,6 +17,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const { URL } = require('url');
+const followup = require('./assistant-followup');
 const Q = require('./public/js/runflow-questionnaires.js');
 
 const QUESTIONNAIRE_CATEGORY = '__runflow_questionnaire__';
@@ -28,6 +29,7 @@ function publicItem(row, athleteName) {
   const d = row?.template_data || {};
   return {
     id: row.id, athlete_id: row.athlete_id, athlete_name: athleteName || undefined,
+    ...(d.followup_source ? {followup_source:d.followup_source} : {}),
     template_id: d.template_id, title: d.title, intro: d.intro, questions: d.questions || [],
     status: d.status || 'pending', assigned_at: d.assigned_at || row.created_at, answered_at: d.answered_at || null,
     seen_at: d.seen_at || null, answers: d.answers || null,
@@ -67,6 +69,7 @@ async function answer(rows, athleteId, id, body) {
   if (!row || row.athlete_id !== athleteId) throw Object.assign(new Error('Cuestionario no encontrado.'), { status: 404 });
   const data = row.template_data || {};
   if (data.status === 'answered') throw Object.assign(new Error('Ya enviaste este cuestionario. ¡Gracias!'), { status: 409 });
+  if (data.followup_source && !(await followup.eligible(rows, athleteId, [publicItem(row)])).length) throw Object.assign(new Error('Pendiente de una sesión comparable.'), {status:409});
   const { answers, errors, audio } = Q.cleanAnswers(data.questions, body);
   if (errors.length) throw Object.assign(new Error(errors[0]), { status: 400, errors });
   const now = new Date().toISOString();
@@ -89,6 +92,7 @@ async function answer(rows, athleteId, id, body) {
 function readable(item) {
   return {
     id: item.id, cuestionario: item.title, estado: item.status === 'answered' ? 'respondido' : 'pendiente',
+    ...(item.followup_source ? {origen:item.followup_source.id, pregunta:item.questions[0]?.text, criterio:'Tras otra sesión comparable'} : {}),
     enviado: item.assigned_at, respondido: item.answered_at, visto_por_coach: item.seen_at,
     respuestas: item.answers ? item.questions.map((q, i) => {
       const a = item.answers[q.id];
@@ -122,7 +126,7 @@ function install(deps) {
     let m;
     if (path === '/api/athlete/questionnaires' && method === 'GET') {
       const identity = await athleteIdentity(req);
-      return sendJson(res, 200, { questionnaires: await listForAthlete(rows, identity.athleteId) });
+      return sendJson(res, 200, { questionnaires: await followup.eligible(rows, identity.athleteId, await listForAthlete(rows, identity.athleteId)) });
     }
     if ((m = path.match(/^\/api\/athlete\/questionnaires\/([^/]+)\/answer$/)) && method === 'POST') {
       const identity = await athleteIdentity(req);
@@ -198,3 +202,4 @@ function install(deps) {
 }
 
 module.exports = { install, assign, answer, listForAthlete, readable, publicItem, QUESTIONNAIRE_CATEGORY, AUDIO_CATEGORY };
+

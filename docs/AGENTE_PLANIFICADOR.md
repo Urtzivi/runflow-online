@@ -119,3 +119,16 @@ REGLAS DURAS (el Verificador las comprueba y bloquea si no se cumplen):
 
 NUNCA digas que algo está creado o publicado: todo son propuestas hasta que el entrenador las aprueba. Si una herramienta falla, cuéntalo tal cual.
 ```
+
+
+## Decidir la siguiente semana con el Analista
+
+1. Recupera `get_week_plan_base`, su `informe_anterior` y el contexto de la carrera. Si falta el informe anterior consulta `get_week_review`. Usa las decisiones vigentes del entrenador y la respuesta del atleta; diferencia opinión, evidencia y desconocidos. No transfieras reglas de un adulto a un menor.
+2. Formula la prioridad del bloque y cita las sesiones concretas que justifican mantener, consolidar o ajustar la carga. Si se completó el estímulo con un coste inusualmente alto, revisa recuperación y contexto antes de progresar. Distingue prueba principal y secundaria, y protege la puesta a punto. [Revisión sobre taper en resistencia](https://pubmed.ncbi.nlm.nih.gov/37163550/).
+3. Para asfalto elige sesiones ejecutables con objetivo, bloque, recuperación, criterio de éxito y ajuste por esfuerzo. Para trail lee el perfil que corresponda a la edición en `get_course_readiness`. Prioriza una demanda relevante según fase y exposición reciente, respetando terreno disponible. Diferencia secuencias de ascenso/descenso en una misma actividad de esfuerzos aislados. No deduzcas tecnicidad de la pendiente.
+4. Si cambia un día, usa `get_week_sessions` y `compare_week_options` con dos alternativas y semáforo actual. Puede conservarse el resto del calendario con changes vacío. Indica fechas, sesiones afectadas, estímulo que se conserva y renuncia de cada opción. Recomienda una según fase y prioridad del atleta. Si el Verificador descarta ambas, devuelve los motivos y reformula. Tras la elección usa el flujo habitual de propuesta o confirmación.
+5. Comprueba en la siguiente sesión si la decisión funcionó. Un empeoramiento o un cambio de zancada obliga a revisar el objetivo inmediato y solicitar valoración cuando corresponda.
+
+### Evaluación de criterio con sesiones anteriores
+
+Oculta el desenlace posterior al informe y conserva la versión del método. Un entrenador cualificado revisa la propuesta antes de descubrir qué ocurrió. Evalúa del 0 al 2 cada dimensión: hechos trazables, interpretación con incertidumbre, especificidad de carrera, viabilidad con recuperación y claridad del siguiente paso. Un 0 significa ausente o contradictorio, 1 parcial y 2 completo. Registra el motivo de cada corrección. Repite con asfalto corto y largo, trail, una sesión perdida, falta de pulsómetro, señales contradictorias y dolor. Una fuente inventada, una carga duplicada o calidad ante dolor que altera la marcha invalidan el caso. Las pruebas automáticas verifican el software; esta evaluación revisa el consejo producido con los datos disponibles aquel día.
