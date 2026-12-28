@@ -14,6 +14,7 @@ on:
       - 'assistant-week-edit.js'
       - 'assistant-analyst.js'
       - 'scripts/test-assistant-coaching.cjs'
+      - 'scripts/test-course-browser.cjs'
       - 'questionnaire-api.js'
       - 'assistant-api-hook.js'
       - 'scripts/test-assistant-drafts.cjs'
@@ -113,7 +114,7 @@ jobs:
           node --check load-scale-hook.js
           node --test scripts/test-load-scale.cjs
       - name: Test decisiones de running y trail
-        run: node --test scripts/test-assistant-coaching.cjs scripts/test-assistant-analyst.cjs
+        run: node --test scripts/test-assistant-coaching.cjs scripts/test-assistant-analyst.cjs scripts/test-course-browser.cjs
       - name: Test assistant feedback drafts
         run: |
           node --check assistant-api-hook.js
