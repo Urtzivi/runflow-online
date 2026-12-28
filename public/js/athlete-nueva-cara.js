@@ -287,6 +287,7 @@
       const sub = q('#todaySubtitle'); if (sub) sub.innerHTML = greetingLine(week, evolution);
       host.innerHTML = readinessCard(a.metrics || {}, evolution, today) + todayCard(today, workouts) + lastActivityCard(last) + weekCard(week, evolution, walks) + progressCard() + goalCard(a.goals);
       const coach = q('#coachMessageCard'); if (coach && coach.previousElementSibling !== host) host.after(coach);
+      document.dispatchEvent(new CustomEvent('runflow:nc-today', { detail: { host, today } }));
     };
     paint(cache.evolution, cache.lastActivity || null, cache.walks);
     const [evolution, last, walks] = await Promise.all([loadEvolution(), loadLastActivity(), loadWalks(a.week)]);
@@ -400,6 +401,7 @@
     q('#athleteActivityMetrics')?.classList.add('nc-hide');
     q('#athleteActivityExtra')?.closest('section')?.classList.add('nc-hide');
     if (intervalsSection) { intervalsSection.classList.toggle('nc-hide', !!analysis || !(activity.intervals || []).length); const h = intervalsSection.querySelector('h3'); if (h) h.textContent = 'Parciales'; }
+    document.dispatchEvent(new CustomEvent('runflow:nc-activity', { detail: { activity, top, after } }));
   }
 
   // ---------- EVOLUCIÓN ----------
@@ -508,6 +510,7 @@
     const evo = await loadEvolution();
     if (!evo && !cache.evolution) { host.innerHTML = '<div class="empty-state">No se pudo cargar tu evolución. Prueba de nuevo en un rato.</div>'; return; }
     host.innerHTML = evolutionHtml(evo);
+    document.dispatchEvent(new CustomEvent('runflow:nc-evolution', { detail: { host } }));
   }
 
   // ---------- TARJETA PARA COMPARTIR ----------
@@ -640,16 +643,16 @@
 
   // Compartir nativo: en la app de Android (plugins Share + Filesystem) abre el menú del sistema con la imagen;
   // en el navegador del móvil usa navigator.share. Si nada de eso está disponible, se queda la vista previa.
-  async function shareImage(canvas, auto = false) {
+  async function shareImage(canvas, auto = false, title = 'Mi semana con RunFlow', modalId = 'ncShareModal') {
     const cap = window.Capacitor;
     const Share = cap?.Plugins?.Share, Files = cap?.Plugins?.Filesystem;
     const nativeApp = Boolean(cap?.isNativePlatform?.());
-    const text = 'Mi semana con RunFlow';
+    const text = title;
     try {
       if (nativeApp && Share && Files) {
         const data = canvas.toDataURL('image/png').split(',')[1];
         const written = await Files.writeFile({ path: `runflow-mi-semana-${Date.now()}.png`, data, directory: 'CACHE' });
-        await Share.share({ title: text, text, files: [written.uri], dialogTitle: 'Compartir mi semana' });
+        await Share.share({ title: text, text, files: [written.uri], dialogTitle: 'Compartir' });
         return true;
       }
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
@@ -662,7 +665,7 @@
       console.warn('[nueva cara] compartir', msg);
     }
     if (!auto) {
-      const hint = q('#ncShareModal [data-nc-share-hint]');
+      const hint = q(`#${modalId} [data-nc-share-hint]`);
       if (hint) hint.textContent = nativeApp ? 'Para enviarla directamente por WhatsApp hace falta la última versión de la app. Mientras, mantén pulsada la imagen o haz una captura.' : 'Tu navegador no deja compartir desde aquí: mantén pulsada la imagen para guardarla o haz una captura.';
     }
     return false;
@@ -732,6 +735,8 @@
     else if (target.hasAttribute('data-nc-checkin')) q('#runflowOpenDailyCheckin')?.click();
   });
 
+  // Para athlete-extras.js (señal del día, hábitos, mapa, Mi año).
+  window.RunflowNC = { cache, athlete, getJson, shareImage, roundRect, dayLabel, esc };
   installEvolutionView();
   document.addEventListener('runflow:athlete-dashboard-ready', () => renderHoy());
   if (athlete()) renderHoy();

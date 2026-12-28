@@ -9,6 +9,8 @@ const RunflowInsights = require('./public/js/athlete-insights.js');
 const RunflowWalkLoad = require('./public/js/walk-load.js');
 const RunflowFormMetrics = require('./public/js/form-metrics.js');
 const RunflowOwnForm = require('./public/js/own-form.js');
+const RunflowDailySignal = require('./public/js/daily-signal.js');
+const RunflowRoute = require('./public/js/route-compare.js');
 const LoadScale = require('./public/js/load-scale.js');
 const RunflowWeekShare = require('./public/js/week-share.js');
 const RunflowTraining = require('./public/js/coach-training-model.js');
@@ -4193,6 +4195,253 @@ async function athleteOwnForm(athleteId, days = 56, force = false) {
   return value;
 }
 
+// ---------- Señal del día (public/js/daily-signal.js) ----------
+// Sueño y pulso en reposo de Intervals comparados con lo normal de cada atleta + forma + chequeo de la mañana.
+// Se calcula al vuelo (10 min de memoria por atleta). Primero se refrescan de Intervals los últimos 35 días.
+const signalCache = new Map();
+const SIGNAL_CACHE_MS = 10 * 60 * 1000;
+
+function nextGoalOf(goals, today) {
+  const list = (goals || []).filter(g => g && g.goal_date && String(g.goal_date).slice(0, 10) >= today && (!g.status || g.status === 'active'))
+    .sort((a, b) => String(a.goal_date).localeCompare(String(b.goal_date)));
+  const goal = list.find(g => ['A', 'Principal'].includes(g.priority_code || g.priority)) || list[0];
+  if (!goal) return null;
+  const date = String(goal.goal_date).slice(0, 10);
+  return { name: goal.name, date, days: Math.max(0, Math.round((new Date(`${date}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400000)) };
+}
+
+function todaySessionOf(weeks, today) {
+  const list = (weeks || []).filter(w => (w.publication_status || w.status) === 'published')
+    .flatMap(w => w.workouts || []).filter(w => String(w.workout_date || '').slice(0, 10) === today && !/^Opcional/i.test(w.title || ''));
+  if (!list.length) return null;
+  const main = list.find(w => RunflowInsights.isHard(RunflowInsights.classifySession(w))) || list.sort((a, b) => (Number(b.planned_load) || 0) - (Number(a.planned_load) || 0))[0];
+  const key = RunflowInsights.classifySession(main);
+  return { id: main.id, title: main.title, planned_duration_min: Number(main.planned_duration_min) || null, kind: key, hard: RunflowInsights.isHard(key), done: ['completed', 'partial'].includes(main.execution_status) };
+}
+
+async function athleteDailySignal(athleteId, force = false) {
+  const today = localDateInTimeZone();
+  const key = `${athleteId}:${today}`;
+  const cached = signalCache.get(key);
+  if (!force && cached && Date.now() - cached.at < SIGNAL_CACHE_MS) return cached.value;
+  const oldest = addDays(today, -45);
+  if (!DEMO_MODE) await syncRecovery(athleteId, addDays(today, -35), today).catch(() => null);
+  const monday = RunflowInsights.isoMonday(today);
+  const [rows, checkins, weeks, goals] = await Promise.all([
+    listRecoveryRows(athleteId, oldest, today).catch(() => []),
+    dailyCheckins(athleteId, addDays(today, -14)).catch(() => []),
+    listCalendarWeeks(athleteId, monday, addDays(monday, 6), false).catch(() => []),
+    listGoals(athleteId).catch(() => []),
+  ]);
+  const todayCheckin = [...checkins].reverse().find(c => c.date === today);
+  const signal = RunflowDailySignal.computeSignal({ rows, date: today, checkin: todayCheckin ? todayCheckin.recovery : null });
+  const session = todaySessionOf(weeks, today);
+  const value = {
+    date: today, signal,
+    history: RunflowDailySignal.history({ rows, checkins, date: today, days: 14 }),
+    session, advice: session && !session.done ? RunflowDailySignal.sessionAdvice(signal.level, session) : null,
+    goal: nextGoalOf(goals, today),
+  };
+  signalCache.set(key, { at: Date.now(), value });
+  if (signalCache.size > 300) signalCache.delete(signalCache.keys().next().value);
+  return value;
+}
+
+// ---------- Hábitos diarios ----------
+// Una fila interna de workout_templates por atleta (categoría __runflow_habits__, no sale en la biblioteca) con los
+// hábitos que elige el coach (máximo 6) y lo marcado cada día (se guardan los últimos 120 días).
+const HABITS_CATEGORY = '__runflow_habits__';
+const HABIT_SUGGESTIONS = [
+  { label: 'Movilidad', detail: '10 min' },
+  { label: 'Ejercicios del pubis', detail: '10 min' },
+  { label: 'Beber 2 litros', detail: 'Agua o bebida sin azúcar' },
+  { label: 'Proteína en cada comida', detail: 'Huevo, carne, pescado, legumbre…' },
+  { label: 'Estirar después de correr', detail: 'Solo los días que corres' },
+  { label: 'A la cama antes de las 23:00', detail: '' },
+  { label: 'Fruta y verdura', detail: '5 raciones al día' },
+  { label: 'Sin alcohol', detail: '' },
+];
+
+async function habitsRow(athleteId) {
+  if (DEMO_MODE) return (demo.workout_templates || []).find(item => item.athlete_id === athleteId && item.category === HABITS_CATEGORY) || null;
+  const rows = await prodRows('workout_templates', `athlete_id=eq.${encodeURIComponent(athleteId)}&category=eq.${encodeURIComponent(HABITS_CATEGORY)}&select=id,coach_user_id,athlete_id,template_data,updated_at&order=updated_at.desc&limit=1`);
+  return rows[0] || null;
+}
+
+async function saveHabitsData(athleteId, coachUserId, data) {
+  const now = new Date().toISOString();
+  const existing = await habitsRow(athleteId);
+  if (DEMO_MODE) {
+    if (!Array.isArray(demo.workout_templates)) demo.workout_templates = [];
+    if (existing) { existing.template_data = data; existing.updated_at = now; }
+    else demo.workout_templates.push({ id: crypto.randomUUID(), coach_user_id: coachUserId, athlete_id: athleteId, name: 'Hábitos', category: HABITS_CATEGORY, sport: 'Internal', stimulus: 'habits', template_data: data, created_at: now, updated_at: now });
+    saveDemo();
+    return;
+  }
+  if (existing) await prodRows('workout_templates', `id=eq.${encodeURIComponent(existing.id)}`, { method: 'PATCH', body: { template_data: data, updated_at: now }, prefer: 'return=minimal' });
+  else await prodRows('workout_templates', '', { method: 'POST', body: { id: crypto.randomUUID(), coach_user_id: coachUserId, athlete_id: athleteId, name: 'Hábitos', category: HABITS_CATEGORY, sport: 'Internal', stimulus: 'habits', template_data: data, created_at: now, updated_at: now }, prefer: 'return=minimal' });
+}
+
+function habitsView(data, today) {
+  const habits = Array.isArray(data?.habits) ? data.habits : [];
+  const marks = data?.marks || {};
+  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+  const doneOn = (date, id) => (marks[date] || []).includes(id);
+  const items = habits.map(h => {
+    let streak = 0;
+    for (let d = doneOn(today, h.id) ? today : addDays(today, -1); doneOn(d, h.id); d = addDays(d, -1)) streak += 1;
+    return { ...h, done: doneOn(today, h.id), week: days.map(d => doneOn(d, h.id)), streak };
+  });
+  const possible = habits.length * 7;
+  const done = items.reduce((s, h) => s + h.week.filter(Boolean).length, 0);
+  return { today, days, habits: items, done_today: items.filter(h => h.done).length, week_pct: possible ? Math.round((done / possible) * 100) : null, suggestions: HABIT_SUGGESTIONS };
+}
+
+function cleanHabits(list) {
+  return (Array.isArray(list) ? list : []).map(item => ({
+    id: sanitiseText(item && item.id, 40) || crypto.randomUUID().slice(0, 8),
+    label: sanitiseText(item && item.label, 60),
+    detail: sanitiseText(item && item.detail, 80),
+  })).filter(item => item.label).slice(0, 6);
+}
+
+async function markHabit(athleteId, body) {
+  const today = localDateInTimeZone();
+  const date = validDate(body.date) || today;
+  if (date !== today && date !== addDays(today, -1)) throw Object.assign(new Error('Solo puedes marcar hoy o ayer.'), { status: 400 });
+  const row = await habitsRow(athleteId);
+  if (!row || !(row.template_data?.habits || []).length) throw Object.assign(new Error('Tu coach todavía no te ha puesto hábitos.'), { status: 409 });
+  const data = { ...row.template_data, marks: { ...(row.template_data.marks || {}) } };
+  const id = sanitiseText(body.habit_id, 40);
+  if (!data.habits.some(h => h.id === id)) throw Object.assign(new Error('Ese hábito no existe.'), { status: 404 });
+  const set = new Set(data.marks[date] || []);
+  if (body.done === false) set.delete(id); else set.add(id);
+  data.marks[date] = [...set];
+  const keep = addDays(today, -120);
+  Object.keys(data.marks).forEach(d => { if (d < keep || !data.marks[d].length) delete data.marks[d]; });
+  await saveHabitsData(athleteId, row.coach_user_id, data);
+  return habitsView(data, today);
+}
+
+// ---------- Mi año (tarjeta para compartir) ----------
+const YEAR_GROUPS = [
+  { key: 'run', label: 'Correr', match: /run/i, color: '#4F8FC0' },
+  { key: 'ride', label: 'Bici', match: /ride|bike|cycl/i, color: '#5FA58C' },
+  { key: 'walk', label: 'Andar y monte', match: /walk|hike/i, color: '#9DC1DD' },
+  { key: 'strength', label: 'Fuerza', match: /strength|weight|gym|workout/i, color: '#7A5BB5' },
+];
+const yearGroupOf = sport => YEAR_GROUPS.find(g => g.match.test(String(sport || ''))) || { key: 'other', label: 'Otros', color: '#8A938C' };
+
+async function athleteYearSummary(athleteId, yearParam) {
+  const today = localDateInTimeZone();
+  const year = /^\d{4}$/.test(String(yearParam || '')) ? Number(yearParam) : Number(today.slice(0, 4));
+  const from = `${year}-01-01`, to = `${year}-12-31` < today ? `${year}-12-31` : today;
+  const [activities, goals] = await Promise.all([listStoredActivities(athleteId, from, to).catch(() => []), listGoals(athleteId).catch(() => [])]);
+  const groups = new Map(), months = Array(12).fill(0), days = new Set();
+  let seconds = 0, elevation = 0, load = 0, first = null, longest = null, climb = null;
+  for (const a of activities) {
+    const date = String(a.activity_date || '').slice(0, 10);
+    if (!date) continue;
+    const sec = Number(a.duration_sec) || 0, km = (Number(a.distance_m) || 0) / 1000, up = Number(a.elevation_gain_m) || 0;
+    const g = yearGroupOf(a.sport);
+    const row = groups.get(g.key) || { key: g.key, label: g.label, color: g.color, hours: 0, km: 0, sessions: 0, elevation_m: 0, trail_km: 0 };
+    row.hours += sec / 3600; row.km += km; row.sessions += 1; row.elevation_m += up;
+    if (g.key === 'run' && /trail/i.test(String(a.sport || ''))) row.trail_km += km;
+    groups.set(g.key, row);
+    months[Number(date.slice(5, 7)) - 1] += sec / 3600;
+    days.add(date); seconds += sec; elevation += up; load += Number(a.load) || 0;
+    if (!first || date < first) first = date;
+    if (km > 0 && (!longest || km > longest.km)) longest = { km: Math.round(km * 10) / 10, date, sport: g.label, name: a.name || '' };
+    if (up > 0 && (!climb || up > climb.m)) climb = { m: Math.round(up), date, sport: g.label, name: a.name || '' };
+  }
+  const r1 = v => Math.round(v * 10) / 10;
+  const best = months.reduce((b, h, i) => (h > months[b] ? i : b), 0);
+  return {
+    year, from: first, to, hours: Math.round(seconds / 3600), active_days: days.size, sessions: activities.length,
+    elevation_m: Math.round(elevation), load: Math.round(load), everest: r1(elevation / 8849),
+    groups: [...groups.values()].map(g => ({ ...g, hours: r1(g.hours), km: Math.round(g.km), trail_km: Math.round(g.trail_km), elevation_m: Math.round(g.elevation_m) })).sort((a, b) => b.hours - a.hours),
+    months: months.map(r1), best_month: months[best] > 0 ? best : null, longest, climb, goal: nextGoalOf(goals, today),
+  };
+}
+
+// ---------- Recorridos GPS (public/js/route-compare.js) ----------
+// El mapa se dibuja en la app con los streams del detalle de la actividad. Aquí se buscan las otras veces que el
+// atleta ha hecho el mismo recorrido (último año, misma clase de deporte, distancia parecida) y se comparan por tramos.
+const routeTrackCache = new Map();
+const routeMatchCache = new Map();
+const ROUTE_MATCH_MS = 6 * 60 * 60 * 1000;
+
+// Modo demo: recorridos inventados (los de distancia parecida salen como «mismo recorrido»).
+function demoStreamsFor(activity) {
+  const km = (Number(activity.distance_m) || 0) / 1000;
+  if (!/run|ride|walk|hike/i.test(String(activity.sport || '')) || km < 1) return [];
+  const seed = [...String(activity.intervals_activity_id || activity.id)].reduce((s, c) => s + c.charCodeAt(0), 0);
+  return RunflowRoute.syntheticStreams({ km: Math.max(3, Math.round(km / 3) * 3), pace: Number(activity.avg_pace_sec_per_km) || 330, hr: Number(activity.avg_hr) || 135, slowHill: 40 + (seed % 5) * 12, hrHill: 8 + (seed % 4) * 3 });
+}
+const demoTrackFor = activity => RunflowRoute.track(demoStreamsFor(activity));
+
+async function activityTrack(athleteId, activity) {
+  const key = `${athleteId}:${activity.intervals_activity_id}`;
+  if (routeTrackCache.has(key)) return routeTrackCache.get(key);
+  let points = [];
+  if (DEMO_MODE) points = demoTrackFor(activity);
+  else {
+    const apiKey = await getIntervalsKey(athleteId);
+    if (apiKey) {
+      const response = await intervalsFetch(apiKey, `/activity/${encodeURIComponent(activity.intervals_activity_id)}/streams.json`).catch(() => []);
+      points = RunflowRoute.track(unwrapIntervalsData(response));
+    }
+  }
+  routeTrackCache.set(key, points);
+  if (routeTrackCache.size > 400) routeTrackCache.delete(routeTrackCache.keys().next().value);
+  return points;
+}
+
+const hasGps = activity => DEMO_MODE || (Array.isArray(activity?.raw_summary?.stream_types) && activity.raw_summary.stream_types.includes('latlng'));
+const routeSummary = a => ({ id: a.intervals_activity_id, date: String(a.activity_date).slice(0, 10), name: a.name || '', distance_m: Number(a.distance_m) || null, duration_sec: Number(a.duration_sec) || null, avg_hr: Number(a.avg_hr) || null, avg_pace_sec_per_km: Number(a.avg_pace_sec_per_km) || null });
+
+async function sameRouteFor(athleteId, externalId, withId) {
+  const activity = await activityRowByExternalId(athleteId, externalId);
+  if (!activity) throw Object.assign(new Error('Actividad no encontrada.'), { status: 404 });
+  if (!hasGps(activity)) return { has_gps: false, matches: [], comparison: null };
+  const date = String(activity.activity_date).slice(0, 10);
+  const key = `${athleteId}:${externalId}`;
+  let found = routeMatchCache.get(key);
+  if (!found || Date.now() - found.at > ROUTE_MATCH_MS) {
+    const track = await activityTrack(athleteId, activity);
+    if (!track.length) return { has_gps: false, matches: [], comparison: null };
+    const group = yearGroupOf(activity.sport).key, dist = Number(activity.distance_m) || 0;
+    const candidates = (await listStoredActivities(athleteId, addDays(date, -365), localDateInTimeZone()).catch(() => []))
+      .filter(a => a.intervals_activity_id !== externalId && yearGroupOf(a.sport).key === group && hasGps(a)
+        && dist > 0 && Math.abs((Number(a.distance_m) || 0) - dist) / dist <= 0.15)
+      .slice(0, 12);
+    const matches = [];
+    for (let i = 0; i < candidates.length; i += 3) {
+      const part = await Promise.all(candidates.slice(i, i + 3).map(async a => ({ a, t: await activityTrack(athleteId, a).catch(() => []) })));
+      part.forEach(({ a, t }) => { if (RunflowRoute.sameRoute(track, t)) matches.push(a); });
+    }
+    found = { at: Date.now(), track, matches };
+    routeMatchCache.set(key, found);
+    if (routeMatchCache.size > 300) routeMatchCache.delete(routeMatchCache.keys().next().value);
+  }
+  const list = found.matches.map(routeSummary).sort((a, b) => b.date.localeCompare(a.date));
+  const target = (withId && found.matches.find(a => a.intervals_activity_id === withId)) || found.matches.find(a => String(a.activity_date).slice(0, 10) < date) || found.matches[0];
+  let comparison = null;
+  if (target) {
+    const other = await activityTrack(athleteId, target);
+    if (other.length) {
+      const older = String(target.activity_date).slice(0, 10) <= date;
+      // Siempre «la vez nueva» contra «la vez anterior».
+      const c = older ? RunflowRoute.compare(found.track, other) : RunflowRoute.compare(other, found.track);
+      const thin = (points, from, to) => points.slice(from, to + 1).filter((_, i) => i % 2 === 0).map(p => [Math.round(p.lat * 1e5) / 1e5, Math.round(p.lng * 1e5) / 1e5]);
+      const base = older ? found.track : other;
+      c.sections = c.sections.map(s => ({ ...s, path: thin(base, s.from_index, s.to_index) }));
+      comparison = { ...c, current: routeSummary(older ? activity : target), previous: routeSummary(older ? target : activity) };
+    }
+  }
+  return { has_gps: true, matches: list, comparison };
+}
+
 // Forma automática (public/js/form-metrics.js): ritmo a pulso fijo, umbral estimado y estimación de 5K/10K/media.
 const formCache = new Map();
 const FORM_CACHE_MS = 20 * 60 * 1000;
@@ -5201,6 +5450,7 @@ async function getActivityDetail(session, athleteId, externalId) {
     recovery = recoveryRows;
   }
 
+  if (DEMO_MODE && !streams.length) streams = demoStreamsFor(stored);
   const activity = { ...stored, raw_summary: raw, streams, intervals: summariseIntervals(raw) };
   const athleteZones = await athleteZonesForBlocks(athleteId).catch(() => ({ hr: [], pace: [] }));
   let blockAnalysis = null;
@@ -5790,6 +6040,41 @@ async function api(req, res, url) {
     return sendJson(res, 200, await walkLoadFor(athleteId, oldest, newest, url.searchParams.get('sync') === '1'));
   }
 
+  if (pathname === '/api/coach/team-signal' && method === 'GET') {
+    requireRole(session, 'coach');
+    const athletes = await listCoachAthletes(session, {});
+    const today = localDateInTimeZone();
+    const out = await Promise.all(athletes.map(async a => {
+      const [signal, habits] = await Promise.all([
+        athleteDailySignal(a.id, url.searchParams.get('refresh') === '1').catch(error => ({ error: error.message })),
+        habitsRow(a.id).then(row => habitsView(row?.template_data || {}, today)).catch(() => null),
+      ]);
+      return { id: a.id, display_name: a.display_name, intervals_status: a.intervals_status, ...signal, habits: habits ? { count: habits.habits.length, done_today: habits.done_today, week_pct: habits.week_pct } : null };
+    }));
+    return sendJson(res, 200, { date: today, athletes: out });
+  }
+
+  const coachHabitsMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/habits$/);
+  if (coachHabitsMatch && ['GET', 'PUT'].includes(method)) {
+    const athleteId = decodeURIComponent(coachHabitsMatch[1]);
+    await ensureCoachAccess(session, athleteId);
+    const row = await habitsRow(athleteId);
+    if (method === 'PUT') {
+      const body = await readJson(req);
+      const data = { ...(row?.template_data || {}), habits: cleanHabits(body.habits), marks: row?.template_data?.marks || {} };
+      await saveHabitsData(athleteId, session.user.id, data);
+      return sendJson(res, 200, habitsView(data, localDateInTimeZone()));
+    }
+    return sendJson(res, 200, habitsView(row?.template_data || {}, localDateInTimeZone()));
+  }
+
+  const coachSameRouteMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/activities\/([^/]+)\/same-route$/);
+  if (coachSameRouteMatch && method === 'GET') {
+    const athleteId = decodeURIComponent(coachSameRouteMatch[1]);
+    await ensureCoachAccess(session, athleteId);
+    return sendJson(res, 200, await sameRouteFor(athleteId, decodeURIComponent(coachSameRouteMatch[2]), url.searchParams.get('with')));
+  }
+
   const ownFormMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/own-form$/);
   if (ownFormMatch && method === 'GET') {
     const athleteId = ownFormMatch[1];
@@ -6034,6 +6319,38 @@ async function api(req, res, url) {
     if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
     const { oldest, newest } = dateRangeParams(url, 6);
     return sendJson(res, 200, await walkLoadFor(session.athlete_id, oldest, newest));
+  }
+
+  if (pathname === '/api/athlete/daily-signal' && method === 'GET') {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    return sendJson(res, 200, await athleteDailySignal(session.athlete_id, url.searchParams.get('refresh') === '1'));
+  }
+
+  if (pathname === '/api/athlete/habits' && method === 'GET') {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    const row = await habitsRow(session.athlete_id);
+    return sendJson(res, 200, habitsView(row?.template_data || {}, localDateInTimeZone()));
+  }
+
+  if (pathname === '/api/athlete/habits/mark' && method === 'POST') {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    return sendJson(res, 200, await markHabit(session.athlete_id, await readJson(req)));
+  }
+
+  if (pathname === '/api/athlete/year-summary' && method === 'GET') {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    return sendJson(res, 200, await athleteYearSummary(session.athlete_id, url.searchParams.get('year')));
+  }
+
+  const athleteSameRouteMatch = pathname.match(/^\/api\/athlete\/activities\/([^/]+)\/same-route$/);
+  if (athleteSameRouteMatch && method === 'GET') {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    return sendJson(res, 200, await sameRouteFor(session.athlete_id, decodeURIComponent(athleteSameRouteMatch[1]), url.searchParams.get('with')));
   }
 
   if (pathname === '/api/athlete/share-week' && method === 'GET') {
