@@ -16,6 +16,8 @@ const RunflowWeekShare = require('./public/js/week-share.js');
 const RunflowTraining = require('./public/js/coach-training-model.js');
 const PlannerV2Audit = require('./public/js/planner-v2-audit.js');
 const PlannerV2Response = require('./public/js/planner-v2-response.js');
+const PlannerV2 = require('./public/js/planner-v2-week.js');
+const PlannerV2Snapshot = require('./planner-v2-snapshot.js');
 const RunflowGuidedPlan = require('./public/js/running-guided-plan.js');
 const { compareDetailedBlocks, detailedBlocks, findPreviousComparable, identity, sessionBlockAnalysis } = require('./session-comparison-metrics');
 
@@ -1404,6 +1406,7 @@ async function listWorkoutTemplates(session, athleteId = null) {
     if (!Array.isArray(demo.workout_templates)) demo.workout_templates = [];
     const custom = demo.workout_templates
       .filter(item => item.coach_user_id === session.user.id && (!item.athlete_id || !athleteId || item.athlete_id === athleteId))
+      .filter(item => !String(item.category || '').startsWith('__runflow_'))
       .map(item => ({ ...cloneJson(item), source: 'custom', editable: true }));
     return [...custom, ...system];
   }
@@ -4410,6 +4413,121 @@ async function answerV2Followup(athleteId, userId, body) {
   return { saved: true, answer, alert, message: alert ? 'Gracias. Tu entrenador lo verá antes de subir nada.' : 'Gracias. Todo en orden.' };
 }
 
+// ---------- Planificador V2 · entrevista, vista previa y borrador (Coach) ----------
+const V2_INTERVIEW_CATEGORY = '__runflow_v2_profile__';
+
+async function v2InterviewRow(athleteId) {
+  if (DEMO_MODE) return (demo.workout_templates || []).find(item => item.athlete_id === athleteId && item.category === V2_INTERVIEW_CATEGORY) || null;
+  const rows = await prodRows('workout_templates', `athlete_id=eq.${encodeURIComponent(athleteId)}&category=eq.${encodeURIComponent(V2_INTERVIEW_CATEGORY)}&select=id,coach_user_id,athlete_id,template_data,updated_at&order=updated_at.desc&limit=1`);
+  return rows[0] || null;
+}
+
+function cleanV2Interview(body = {}) {
+  const tri = v => (v === true || v === false ? v : null);
+  const num = (v, max) => numberOrNull(v, 0, max);
+  const out = {
+    adult: tri(body.adult), walk30: tri(body.walk30), knownPain: tri(body.knownPain), firstRunner: body.firstRunner === true,
+    runningBreakYears: num(body.runningBreakYears, 60), otherSport: sanitiseText(body.otherSport, 40) || null,
+    qualityHistory: body.qualityHistory === true, habitualStrength: body.habitualStrength === true, coachedPerformance: body.coachedPerformance === true,
+    trailExperience: ['none', 'some', 'established'].includes(body.trailExperience) ? body.trailExperience : 'none',
+    raceDescent: num(body.raceDescent, 20000),
+  };
+  const h = body.manualHistory || {};
+  if (numberOrNull(h.frequency, 0, 14) !== null) out.manualHistory = { frequency: numberOrNull(h.frequency, 0, 14), runMin: num(h.runMin, 3000) || 0, continuousMin: num(h.continuousMin, 600) || 0, weeks: num(h.weeks, 520) || 0 };
+  return out;
+}
+
+async function saveV2Interview(athleteId, coachUserId, body) {
+  const data = { ...cleanV2Interview(body), updated_by: coachUserId, updated_at: new Date().toISOString() };
+  const existing = await v2InterviewRow(athleteId);
+  const now = data.updated_at;
+  if (DEMO_MODE) {
+    if (!Array.isArray(demo.workout_templates)) demo.workout_templates = [];
+    if (existing) Object.assign(existing, { template_data: data, updated_at: now });
+    else demo.workout_templates.push({ id: crypto.randomUUID(), coach_user_id: coachUserId, athlete_id: athleteId, name: 'Entrevista V2', category: V2_INTERVIEW_CATEGORY, sport: 'Internal', stimulus: 'interview', template_data: data, created_at: now, updated_at: now });
+    saveDemo();
+    return data;
+  }
+  if (existing) await prodRows('workout_templates', `id=eq.${encodeURIComponent(existing.id)}`, { method: 'PATCH', body: { template_data: data, updated_at: now }, prefer: 'return=minimal' });
+  else await prodRows('workout_templates', '', { method: 'POST', body: { id: crypto.randomUUID(), coach_user_id: coachUserId, athlete_id: athleteId, name: 'Entrevista V2', category: V2_INTERVIEW_CATEGORY, sport: 'Internal', stimulus: 'interview', template_data: data, created_at: now, updated_at: now }, prefer: 'return=minimal' });
+  return data;
+}
+
+// Lee lo necesario y construye el snapshot. Solo lectura.
+async function plannerV2Snapshot(athleteId, start) {
+  const today = localDateInTimeZone();
+  const from = addDays(start, -35);
+  let activities = null;
+  let workouts = [], logs = [], macros = [], availability = {}, interviewRow = null, followRow = null;
+  if (DEMO_MODE) {
+    const athlete = demo.athletes.find(item => item.id === athleteId) || {};
+    const weeks = [...(athlete.microcycles || []), ...(athlete.week ? [athlete.week] : [])];
+    workouts = weeks.flatMap(w => w.workouts || []).filter(w => w.workout_date >= addDays(start, -8) && w.workout_date < start);
+    logs = (demo.manual_logs || []).filter(l => l.athlete_id === athleteId);
+    activities = (demo.activities || []).filter(a => a.athlete_id === athleteId && String(a.activity_date || '').slice(0, 10) >= from && String(a.activity_date || '').slice(0, 10) < start);
+    macros = athlete.macrocycles || [];
+    availability = await athleteTrainingAvailability(athleteId);
+  } else {
+    const results = await Promise.all([
+      prodRows('activities', `athlete_id=eq.${encodeURIComponent(athleteId)}&activity_date=gte.${from}&activity_date=lt.${start}&select=activity_date,sport,duration_sec,workout_id`).catch(() => null),
+      prodRows('workouts', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_date=gte.${addDays(start, -8)}&workout_date=lt.${start}&select=id,workout_date,sport,title,blocks,planned_duration_min`),
+      prodRows('macrocycles', `athlete_id=eq.${encodeURIComponent(athleteId)}&end_date=gte.${today}&select=id,start_date,end_date,notes&order=start_date.asc`),
+      athleteTrainingAvailability(athleteId),
+    ]);
+    [activities, workouts, macros, availability] = results;
+    const ids = workouts.map(w => w.id).filter(Boolean);
+    logs = ids.length ? await prodRows('manual_session_logs', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_id=in.(${ids.join(',')})&select=workout_id,status,rpe,pain`) : [];
+  }
+  [interviewRow, followRow] = await Promise.all([v2InterviewRow(athleteId), v2FollowupRow(athleteId)]);
+  const interview = interviewRow?.template_data || {};
+  const guided = (macros || []).map(m => ({ m, answers: RunflowGuidedPlan.readAnswers(m.notes) })).find(x => x.answers) || null;
+  const race = guided ? { ...guided.answers, race_descent: interview.raceDescent ?? guided.answers.race_descent } : null;
+  const snapshot = PlannerV2Snapshot.buildSnapshot({
+    asOf: today, start, interview, race,
+    otherRaces: (race?.other_races || []).map(r => ({ ...r, priority: r.priority || 'B', km: r.km, elevation: r.elevation })),
+    availabilityDays: RunflowGuidedPlan.daysFromProfile({ availability }),
+    activities, workouts, logs, followups: followRow?.template_data?.answers || [], restriction: plannerV2Restrictions(macros),
+  });
+  return { snapshot, interview, interviewUpdatedAt: interviewRow?.updated_at || null };
+}
+
+async function plannerV2Preview(athleteId, weekStart) {
+  const start = startOfWeek(validDate(weekStart) || addDays(localDateInTimeZone(), 7));
+  const { snapshot, interview, interviewUpdatedAt } = await plannerV2Snapshot(athleteId, start);
+  const out = PlannerV2.planPreview(snapshot);
+  const follow = await v2FollowupRow(athleteId);
+  const { sessions: auditSessions, ...audit } = out.audit;
+  return {
+    enabled: true, mode: plannerV2Mode(), week_start: start, dataStatus: snapshot.dataStatus, interview, interviewUpdatedAt,
+    history: snapshot.athlete.confirmedHistory, goal: snapshot.goal,
+    profile: { profile: out.profile.profile, label: out.profile.label, capacities: out.profile.capacities, questions: out.profile.questions, blockers: out.profile.blockers, reasons: out.profile.reasons, evidenceIds: out.profile.evidenceIds },
+    race: out.race, review: out.review, methods: out.method.methods, season: out.season,
+    week: { start: out.week.start, notes: out.week.notes, workouts: out.week.sessions.map((w, i) => ({ ...w, facts: auditSessions[i] || null })).sort((a, b) => a.workout_date.localeCompare(b.workout_date)) },
+    audit, followups: (follow?.template_data?.answers || []).slice(-10).reverse(),
+  };
+}
+
+async function plannerV2SaveDraft(athleteId, weekStart) {
+  const preview = await plannerV2Preview(athleteId, weekStart);
+  if (!preview.audit.ok) throw Object.assign(new Error(PlannerV2Audit.summary(preview.audit) || 'El auditor bloquea esta propuesta.'), { status: 409, code: 'PLANNER_V2_BLOCKED' });
+  if (!preview.week.workouts.length) throw Object.assign(new Error('La propuesta no tiene sesiones: no hay nada que guardar.'), { status: 409 });
+  // No pisar una semana que ya tiene sesiones o está publicada.
+  const existing = DEMO_MODE
+    ? (() => { const a = demo.athletes.find(item => item.id === athleteId) || {}; const w = [...(a.microcycles || []), ...(a.week ? [a.week] : [])].find(x => x.week_start === preview.week_start); return w ? [{ ...w, n: (w.workouts || []).length }] : []; })()
+    : await prodRows('training_weeks', `athlete_id=eq.${encodeURIComponent(athleteId)}&week_start=eq.${preview.week_start}&select=id,status`);
+  if (existing[0]) {
+    const count = DEMO_MODE ? existing[0].n : (await prodRows('workouts', `training_week_id=eq.${encodeURIComponent(existing[0].id)}&select=id`)).length;
+    if (existing[0].status === 'published' || count) throw Object.assign(new Error('Esa semana ya tiene sesiones o está publicada. Vacíala antes de guardar la propuesta V2.'), { status: 409 });
+  }
+  const workouts = preview.week.workouts.map(({ facts, v2, optional, ...w }) => ({ ...w, purpose: [w.purpose, v2?.shorten ? `Si hay que acortar: ${v2.shorten}` : ''].filter(Boolean).join(' ') }));
+  return saveWeek(athleteId, {
+    week_start: preview.week_start, status: 'draft', title: 'Propuesta V2',
+    week_type: preview.review.label || 'Propuesta V2',
+    coach_comment: [preview.review.reasons[0], preview.week.notes[0]].filter(Boolean).join(' '),
+    workouts,
+  }, false);
+}
+
 // ---------- Hábitos diarios ----------
 // Una fila interna de workout_templates por atleta (categoría __runflow_habits__, no sale en la biblioteca) con los
 // hábitos que elige el coach (máximo 6) y lo marcado cada día (se guardan los últimos 120 días).
@@ -6216,6 +6334,18 @@ async function api(req, res, url) {
     }));
     return sendJson(res, 200, { date: today, athletes: out });
   }
+
+  const coachV2Match = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/v2\/(preview|interview|draft)$/);
+  if (coachV2Match) {
+    const athleteId = decodeURIComponent(coachV2Match[1]);
+    await ensureCoachAccess(session, athleteId);
+    if (plannerV2Mode() === 'off') return sendJson(res, 200, { enabled: false });
+    const action = coachV2Match[2];
+    if (action === 'preview' && method === 'GET') return sendJson(res, 200, await plannerV2Preview(athleteId, url.searchParams.get('week_start')));
+    if (action === 'interview' && method === 'PUT') { await saveV2Interview(athleteId, session.user.id, await readJson(req)); return sendJson(res, 200, await plannerV2Preview(athleteId, url.searchParams.get('week_start'))); }
+    if (action === 'draft' && method === 'POST') { const body = await readJson(req); return sendJson(res, 200, { week: await plannerV2SaveDraft(athleteId, body.week_start) }); }
+  }
+  if (pathname === '/api/coach/planner-v2/status' && method === 'GET') return sendJson(res, 200, { enabled: plannerV2Mode() !== 'off', mode: plannerV2Mode() });
 
   const coachV2FollowupsMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/v2\/followups$/);
   if (coachV2FollowupsMatch && method === 'GET') {
