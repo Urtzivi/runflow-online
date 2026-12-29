@@ -1597,17 +1597,27 @@ async function plannerV2Context(athleteId, weekStart) {
     const weeks = [...(athlete.microcycles || []), ...(athlete.week ? [athlete.week] : [])];
     const saved = (weeks.find(item => item.week_start === weekStart) || {}).workouts || [];
     const previous = weeks.flatMap(item => item.workouts || []).filter(item => item.workout_date === addDays(weekStart, -1));
-    return { availability: safeObject(athlete.profile && athlete.profile.availability), saved, previous };
+    return { availability: safeObject(athlete.profile && athlete.profile.availability), saved, previous, macros: athlete.macrocycles || [] };
   }
-  const [availability, savedWeeks, previous] = await Promise.all([
+  const [availability, savedWeeks, previous, macros] = await Promise.all([
     athleteTrainingAvailability(athleteId),
     prodRows('training_weeks', `athlete_id=eq.${encodeURIComponent(athleteId)}&week_start=eq.${weekStart}&select=id&limit=1`),
     prodRows('workouts', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_date=eq.${addDays(weekStart, -1)}&select=id,workout_date,sport,title,planned_duration_min,blocks,is_strength`),
+    prodRows('macrocycles', `athlete_id=eq.${encodeURIComponent(athleteId)}&start_date=lte.${addDays(weekStart, 6)}&end_date=gte.${weekStart}&select=id,notes`),
   ]);
   const saved = savedWeeks[0]
     ? await prodRows('workouts', `training_week_id=eq.${encodeURIComponent(savedWeeks[0].id)}&select=id,workout_date,sport,title,planned_duration_min,blocks,is_strength`)
     : [];
-  return { availability, saved, previous };
+  return { availability, saved, previous, macros };
+}
+
+// Incidencia abierta («Ha pasado algo») en parado o sin correr → no se programa carrera (S01).
+function plannerV2Restrictions(macros) {
+  for (const macro of macros || []) {
+    const restriction = PlannerV2Audit.restrictionsFromIncidents(RunflowGuidedPlan.readIncidents(macro && macro.notes), RunflowGuidedPlan);
+    if (restriction) return restriction;
+  }
+  return null;
 }
 
 async function plannerV2Gate(athleteId, week, publish) {
@@ -1622,6 +1632,7 @@ async function plannerV2Gate(athleteId, week, publish) {
       days: RunflowGuidedPlan.daysFromProfile({ availability: context.availability }),
       previous: context.previous,
       saved: context.saved,
+      restrictions: plannerV2Restrictions(context.macros),
       today: localDateInTimeZone(),
     });
   } catch (error) {

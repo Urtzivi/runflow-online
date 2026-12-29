@@ -286,6 +286,16 @@
     };
   }
 
+  // Incidencia abierta del motor guiado (RUNFLOW_GUIDED_INCIDENTS) → restricción S01.
+  // guided = running-guided-plan.js (activeIncident, initialState, STATES); se inyecta para no duplicar reglas.
+  function restrictionsFromIncidents(incidents, guided) {
+    const incident = guided.activeIncident(incidents || []);
+    if (!incident) return null;
+    const state = incident.state || guided.initialState(incident);
+    if (state !== 'parado' && state !== 'sin_correr') return null;
+    return { stopRunning: true, reason: `hay una incidencia abierta (${(guided.STATES[state] || {}).label || state})`, state };
+  }
+
   // Texto corto para un error 409 o una tarjeta.
   function summary(audit, max = 3) {
     const blocks = (audit && audit.findings || []).filter(f => f.severity === SEVERITY.BLOCK);
@@ -294,5 +304,5 @@
     return `Auditor RunFlow: ${blocks.slice(0, max).map(f => `[${f.ruleId}] ${f.text}`).join(' ')}${more}`;
   }
 
-  return { POLICY, SEVERITY, RULES, auditWeek, sessionFacts, blockSeconds, isOptional, kindOf, summary, addDays, dayIndex };
+  return { POLICY, SEVERITY, RULES, auditWeek, restrictionsFromIncidents, sessionFacts, blockSeconds, isOptional, kindOf, summary, addDays, dayIndex };
 });
