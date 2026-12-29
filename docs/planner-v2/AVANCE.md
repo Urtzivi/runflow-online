@@ -138,3 +138,30 @@ Reversión: volver a `off` (o quitar la variable). No hay cambios de base de dat
   Ojo: eso prueba el motor con datos sintéticos, no la app ni atletas reales.
 - Estado: código escrito y probado. Aún no conectado a la pantalla ni a datos reales
   (lectura del snapshot desde Supabase e Intervals: entrega 6). Bandera apagada.
+
+### Entrega 4 · Respuesta (M5): pregunta del día siguiente, comparativa y revisión semanal
+
+- Código (`public/js/planner-v2-response.js`, puro):
+  - `dailyState`: estado 1-5 con media de 7 días, cobertura, ventana anterior sin solapar y
+    tendencia solo con cobertura suficiente. Los días sin dato no cuentan.
+  - `aerobicDrift`: `100 × (E1 − E2) / E1` con E = m/s ÷ FC (o potencia ÷ FC). Nada sin FC
+    válida, con poca cobertura o con series o terreno variable.
+  - `compareSessions`: progresa / mantiene / cae / insuficiente. Pulso más bajo con ritmo más
+    lento y más esfuerzo no es progreso. El calor se menciona sin atribuirle la causa.
+  - `followUpsDue`: qué sesiones necesitan la pregunta de 24 h (y de 48 h tras bajada o fuerza
+    nueva): sesiones V2 hechas, o cualquiera si hay una incidencia abierta.
+  - `weekReview`: tarjeta para el coach con hechos, lo que falta, propuesta y riesgos, con
+    texto de plantilla (sin IA). `validateNarrative` rechaza un texto de IA con cifras inventadas.
+- Servidor (solo con la bandera en `shadow` u `on`):
+  - `GET/POST /api/athlete/v2/followups`: preguntas pendientes y respuesta (dolor 0-10,
+    función normal, rigidez). Se guarda con fecha, autor y la sesión original en una fila
+    interna `__runflow_v2_followups__` de `workout_templates` (no sale en la biblioteca).
+  - `GET /api/coach/athletes/:id/v2/followups`: respuestas para el coach.
+  - Con la bandera en `off` la app no enseña nada y el POST devuelve 404.
+- App del atleta: `public/js/athlete-followup-v2.js`, tarjeta «¿Cómo estás hoy?» en Hoy (tres
+  toques y enviar). Captura con datos ficticios: `planificador-v2/app-como-estas-hoy.png` en los
+  archivos del proyecto.
+- Pruebas: `scripts/test-planner-v2-response.cjs` (6). Flujo comprobado en modo demo: sesión V2
+  hecha ayer → aparece la pregunta → respuesta guardada → deja de aparecer → el coach la ve.
+- Pendiente: avisar al coach de una respuesta con dolor (hoy solo queda guardada) y pintar la
+  tarjeta semanal en el Coach (entrega 6).

@@ -108,5 +108,124 @@
     return { ...CACO_LADDER[index], index };
   }
 
-  return { POLICY, DECISIONS, CACO_LADDER, reviewResponse, cacoStep };
+  // ---- Registro diario (estado 1-5) ----------------------------------------
+  // 1 = no puede entrenar, 3 = habitual, 5 = excelente. Los días sin dato no cuentan (ni como 0 ni como 3).
+  const toUtc = d => { const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number); return Date.UTC(y, m - 1, dd); };
+  const addDays = (date, k) => new Date(toUtc(date) + k * 86400000).toISOString().slice(0, 10);
+  const mean = list => (list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length * 10) / 10 : null);
+
+  function dailyState(entries = [], asOf) {
+    const valid = (entries || []).filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && n(e.state) >= 1 && n(e.state) <= 5 && String(e.date) <= asOf);
+    const window = (from, to) => valid.filter(e => e.date > from && e.date <= to).map(e => n(e.state));
+    const last7 = window(addDays(asOf, -7), asOf);
+    const prev7 = window(addDays(asOf, -14), addDays(asOf, -7));
+    const history = valid.filter(e => e.date <= addDays(asOf, -7)).map(e => n(e.state));
+    const m7 = mean(last7), mp = mean(prev7);
+    let trend = null;
+    if (last7.length >= 4 && prev7.length >= 4) trend = m7 - mp <= -0.5 ? 'baja' : m7 - mp >= 0.5 ? 'sube' : 'estable';
+    return { mean7: m7, coverage7: last7.length, meanPrev7: mp, coveragePrev7: prev7.length, historical: mean(history), historicalCount: history.length, trend };
+  }
+
+  // ---- Deriva aeróbica --------------------------------------------------------
+  // E = velocidad (m/s) / FC, o potencia / FC. Mitades estables comparables y FC válida en ambas.
+  function aerobicDrift(first, second, { minCoverage = 0.8 } = {}) {
+    const eff = h => {
+      if (!h || !(n(h.hr) > 40)) return null;
+      if (n(h.speedMs) > 0) return n(h.speedMs) / n(h.hr);
+      if (n(h.powerW) > 0) return n(h.powerW) / n(h.hr);
+      return null;
+    };
+    const e1 = eff(first), e2 = eff(second);
+    if (e1 === null || e2 === null) return { value: null, reason: 'Falta una frecuencia cardiaca válida o la velocidad/potencia de una mitad.' };
+    if ((n(first.coverage) ?? 1) < minCoverage || (n(second.coverage) ?? 1) < minCoverage) return { value: null, reason: 'Cobertura insuficiente de datos estables.' };
+    if (first.variableTerrain || second.variableTerrain || first.intervals || second.intervals) return { value: null, reason: 'Series o terreno variable sin normalizar: no se calcula.' };
+    return { value: Math.round(100 * (e1 - e2) / e1 * 10) / 10, reason: 'Valor positivo = cae la eficiencia en la segunda mitad.' };
+  }
+
+  // ---- Comparación con una sesión anterior parecida ---------------------------
+  // a/b: { speedMs, hr, rpe, durationSec, conditions: { heat, wind } }. confidence: 'alta'|'media'|'baja'.
+  function compareSessions(previous, current, confidence = 'alta') {
+    if (!previous || !current || confidence === 'baja') return { verdict: 'insuficiente', why: ['No hay una sesión anterior suficientemente parecida.'] };
+    const why = [];
+    const dSpeed = n(previous.speedMs) && n(current.speedMs) ? (n(current.speedMs) - n(previous.speedMs)) / n(previous.speedMs) : null;
+    const dHr = n(previous.hr) && n(current.hr) ? n(current.hr) - n(previous.hr) : null;
+    const dRpe = n(previous.rpe) !== null && n(current.rpe) !== null ? n(current.rpe) - n(previous.rpe) : null;
+    if (dSpeed === null && dRpe === null) return { verdict: 'insuficiente', why: ['Faltan ritmo y esfuerzo percibido para comparar.'] };
+    const faster = dSpeed !== null && dSpeed >= 0.02, slower = dSpeed !== null && dSpeed <= -0.02;
+    const lowerHr = dHr !== null && dHr <= -3, higherHr = dHr !== null && dHr >= 3;
+    const harder = dRpe !== null && dRpe >= 1, easier = dRpe !== null && dRpe <= -1;
+    let verdict = 'mantiene';
+    if (slower && lowerHr && harder) { verdict = 'cae'; why.push('Pulso más bajo pero más lento y con más esfuerzo: no es una mejora fiable.'); }
+    else if ((faster && !higherHr && !harder) || (!slower && lowerHr && !harder) || (!slower && !higherHr && easier)) { verdict = 'progresa'; why.push('Lo mismo o más con menos coste.'); }
+    else if ((slower && !lowerHr) || (harder && !faster) || (higherHr && !faster)) { verdict = 'cae'; why.push('Cuesta más para lo mismo o sale peor.'); }
+    else why.push('Diferencias pequeñas: dentro de lo normal.');
+    const conditions = [];
+    if (current.conditions && current.conditions.heat) conditions.push('hizo más calor');
+    if (current.conditions && current.conditions.wind) conditions.push('hizo viento');
+    if (conditions.length) why.push(`Además ${conditions.join(' y ')}: puede influir, sin poder asegurarlo.`);
+    if (confidence === 'media' && verdict !== 'mantiene') why.push('Las sesiones no son idénticas: confianza media.');
+    return { verdict, why, deltas: { speedPct: dSpeed === null ? null : Math.round(dSpeed * 1000) / 10, hr: dHr, rpe: dRpe } };
+  }
+
+  // ---- Seguimiento a 24 h (y 48 h tras bajada o fuerza nueva) ---------------
+  // workouts: sesiones con runflow_meta (planner 'v2', method). doneIds: hechas. answers: [{workout_id, window}].
+  function followUpsDue({ workouts = [], doneIds = new Set(), answers = [], today, incidentOpen = false } = {}) {
+    const answered = new Set((answers || []).map(a => `${a.workout_id}:${a.window}`));
+    const out = [];
+    for (const w of workouts || []) {
+      if (!w || !doneIds.has(String(w.id))) continue;
+      const meta = (Array.isArray(w.blocks) ? w.blocks : []).find(b => b && b.type === 'runflow_meta') || {};
+      const v2 = meta.planner === 'v2';
+      const text = `${w.title || ''} ${(w.blocks || []).map(b => b && b.name).join(' ')}`;
+      const downhill = /bajada|descenso|downhill/i.test(text) || /^RUN-DOWN/.test(String(meta.library_id || ''));
+      const novelStrength = /fuerza|strength/i.test(String(w.sport || '')) && /iniciacion|nueva|novel/i.test(String(meta.method || ''));
+      const impact = !/strength|ride|bike|walk/i.test(String(w.sport || ''));
+      if (!(v2 || incidentOpen) || !(impact || novelStrength)) continue;
+      const windows = [24, ...(downhill || novelStrength ? [48] : [])];
+      for (const win of windows) {
+        const due = addDays(w.workout_date, win / 24);
+        if (today === due && !answered.has(`${w.id}:${win}`)) out.push({ workout_id: String(w.id), workout_date: w.workout_date, title: w.title || 'Sesión', window: win, due_date: due });
+      }
+    }
+    return out;
+  }
+
+  // ---- Revisión semanal para el coach -----------------------------------------
+  // Salida estructurada; el texto sale de plantillas (sin IA) y solo con cifras de los hechos.
+  function weekReview({ planned = [], doneIds = new Set(), logs = [], followUps = [], state = null, comparisons = [], decision = null, nextWeekChange = null } = {}) {
+    const required = planned.filter(w => !/^Opcional\s*·/i.test(String(w.title || '')));
+    const done = required.filter(w => doneIds.has(String(w.id)));
+    const pains = (logs || []).filter(l => n(l.pain) > 0);
+    const badFollow = (followUps || []).filter(f => n(f.pain) >= 3 || f.function_ok === false);
+    const facts = [`Hizo ${done.length} de ${required.length} sesiones previstas.`];
+    if (pains.length) facts.push(`Apuntó molestias en ${pains.length} sesión${pains.length === 1 ? '' : 'es'}.`);
+    if (followUps.length) facts.push(`Contestó ${followUps.length} pregunta${followUps.length === 1 ? '' : 's'} del día siguiente${badFollow.length ? `, ${badFollow.length} con molestias` : ', sin molestias'}.`);
+    if (state && state.mean7 !== null) facts.push(`Estado medio de la semana: ${state.mean7} sobre 5 (${state.coverage7} días apuntados).`);
+    const verdicts = comparisons.map(c => c.verdict);
+    if (verdicts.length) facts.push(`Comparado con sesiones parecidas: ${verdicts.map(v => ({ progresa: 'mejor', mantiene: 'igual', cae: 'peor', insuficiente: 'sin datos' })[v] || v).join(', ')}.`);
+    const missing = [];
+    if (!followUps.length && done.length) missing.push('la respuesta del día siguiente');
+    if (!state || state.coverage7 < 4) missing.push('el estado diario de varios días');
+    const risks = [];
+    if (badFollow.length) risks.push('Molestias al día siguiente: revisar antes de subir.');
+    if (verdicts.filter(v => v === 'cae').length >= 2) risks.push('Dos sesiones parecidas salen peor.');
+    const d = decision || { decision: 'maintain', label: DECISIONS.maintain, reasons: [] };
+    const text = [
+      facts.join(' '),
+      missing.length ? `Falta ${missing.join(' y ')}.` : '',
+      `Propuesta: ${String(d.label || DECISIONS[d.decision] || '').toLowerCase()}${nextWeekChange ? ` (${nextWeekChange})` : ''}.`,
+      risks.length ? `Ojo: ${risks.join(' ')}` : '',
+    ].filter(Boolean).join(' ');
+    return { intended: required.map(w => w.session_objective || w.title).filter(Boolean), done: done.length, planned: required.length, facts, missing, risks, decision: d.decision, reasons: d.reasons || [], text };
+  }
+
+  // Un texto de la IA solo vale si no trae cifras que no estén en los hechos.
+  function validateNarrative(text, allowedText) {
+    const numbers = s => (String(s || '').match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(',', '.'));
+    const allowed = new Set(numbers(allowedText));
+    const extra = numbers(text).filter(x => !allowed.has(x));
+    return { ok: extra.length === 0, extra };
+  }
+
+  return { POLICY, DECISIONS, CACO_LADDER, reviewResponse, cacoStep, dailyState, aerobicDrift, compareSessions, followUpsDue, weekReview, validateNarrative };
 });

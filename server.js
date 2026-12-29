@@ -15,6 +15,7 @@ const LoadScale = require('./public/js/load-scale.js');
 const RunflowWeekShare = require('./public/js/week-share.js');
 const RunflowTraining = require('./public/js/coach-training-model.js');
 const PlannerV2Audit = require('./public/js/planner-v2-audit.js');
+const PlannerV2Response = require('./public/js/planner-v2-response.js');
 const RunflowGuidedPlan = require('./public/js/running-guided-plan.js');
 const { compareDetailedBlocks, detailedBlocks, findPreviousComparable, identity, sessionBlockAnalysis } = require('./session-comparison-metrics');
 
@@ -4325,6 +4326,90 @@ async function athleteDailySignal(athleteId, force = false) {
   return value;
 }
 
+// ---------- Planificador V2 · pregunta del día siguiente (M5) ----------
+// Una fila interna de workout_templates por atleta (categoría __runflow_v2_followups__) con las respuestas
+// a «¿cómo estás hoy?» 24 h (y 48 h tras bajada o fuerza nueva) después de una sesión. Solo con la bandera encendida.
+const V2_FOLLOWUP_CATEGORY = '__runflow_v2_followups__';
+
+async function v2FollowupRow(athleteId) {
+  if (DEMO_MODE) return (demo.workout_templates || []).find(item => item.athlete_id === athleteId && item.category === V2_FOLLOWUP_CATEGORY) || null;
+  const rows = await prodRows('workout_templates', `athlete_id=eq.${encodeURIComponent(athleteId)}&category=eq.${encodeURIComponent(V2_FOLLOWUP_CATEGORY)}&select=id,coach_user_id,athlete_id,template_data,updated_at&order=updated_at.desc&limit=1`);
+  return rows[0] || null;
+}
+
+async function saveV2Followups(athleteId, data) {
+  const now = new Date().toISOString();
+  const existing = await v2FollowupRow(athleteId);
+  const coachUserId = existing?.coach_user_id || await primaryCoachForAthlete(athleteId);
+  const row = { coach_user_id: coachUserId, athlete_id: athleteId, name: 'Seguimiento V2', category: V2_FOLLOWUP_CATEGORY, sport: 'Internal', stimulus: 'followup', template_data: data, updated_at: now };
+  if (DEMO_MODE) {
+    if (!Array.isArray(demo.workout_templates)) demo.workout_templates = [];
+    if (existing) Object.assign(existing, { template_data: data, updated_at: now });
+    else demo.workout_templates.push({ id: crypto.randomUUID(), created_at: now, ...row });
+    saveDemo();
+    return;
+  }
+  if (existing) await prodRows('workout_templates', `id=eq.${encodeURIComponent(existing.id)}`, { method: 'PATCH', body: { template_data: data, updated_at: now }, prefer: 'return=minimal' });
+  else await prodRows('workout_templates', '', { method: 'POST', body: { id: crypto.randomUUID(), created_at: now, ...row }, prefer: 'return=minimal' });
+}
+
+async function v2RecentWorkouts(athleteId, from, to) {
+  if (DEMO_MODE) {
+    const athlete = demo.athletes.find(item => item.id === athleteId) || {};
+    const weeks = [...(athlete.microcycles || []), ...(athlete.week ? [athlete.week] : [])];
+    const workouts = weeks.flatMap(w => w.workouts || []).filter(w => w.workout_date >= from && w.workout_date <= to);
+    const logs = (demo.manual_logs || []).filter(l => l.athlete_id === athleteId);
+    const doneIds = new Set([...workouts.filter(w => w.execution_status === 'completed').map(w => String(w.id)), ...logs.filter(l => ['completed', 'partial'].includes(l.status)).map(l => String(l.workout_id))]);
+    return { workouts, doneIds, macros: athlete.macrocycles || [] };
+  }
+  const [workouts, macros] = await Promise.all([
+    prodRows('workouts', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_date=gte.${from}&workout_date=lte.${to}&select=id,workout_date,sport,title,blocks,execution_status`),
+    prodRows('macrocycles', `athlete_id=eq.${encodeURIComponent(athleteId)}&start_date=lte.${to}&end_date=gte.${from}&select=id,notes`),
+  ]);
+  const ids = workouts.map(w => w.id).filter(Boolean);
+  const [activities, logs] = ids.length ? await Promise.all([
+    prodRows('activities', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_id=in.(${ids.join(',')})&select=workout_id`),
+    prodRows('manual_session_logs', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_id=in.(${ids.join(',')})&select=workout_id,status`),
+  ]) : [[], []];
+  const doneIds = new Set([
+    ...workouts.filter(w => ['completed', 'done'].includes(w.execution_status)).map(w => String(w.id)),
+    ...activities.map(a => String(a.workout_id)),
+    ...logs.filter(l => ['completed', 'partial'].includes(l.status)).map(l => String(l.workout_id)),
+  ]);
+  return { workouts, doneIds, macros };
+}
+
+async function athleteV2Followups(athleteId) {
+  if (plannerV2Mode() === 'off') return { enabled: false, items: [] };
+  const today = localDateInTimeZone();
+  const [{ workouts, doneIds, macros }, row] = await Promise.all([v2RecentWorkouts(athleteId, addDays(today, -2), addDays(today, -1)), v2FollowupRow(athleteId)]);
+  const incidentOpen = Boolean(plannerV2Restrictions(macros));
+  const answers = Array.isArray(row?.template_data?.answers) ? row.template_data.answers : [];
+  return { enabled: true, today, items: PlannerV2Response.followUpsDue({ workouts, doneIds, answers, today, incidentOpen }) };
+}
+
+async function answerV2Followup(athleteId, userId, body) {
+  if (plannerV2Mode() === 'off') throw Object.assign(new Error('Esta función no está activada.'), { status: 404 });
+  const due = await athleteV2Followups(athleteId);
+  const workoutId = sanitiseText(body.workout_id, 80);
+  const window = Number(body.window) === 48 ? 48 : 24;
+  const item = due.items.find(x => x.workout_id === workoutId && x.window === window);
+  if (!item) throw Object.assign(new Error('Esta pregunta ya no está pendiente.'), { status: 409 });
+  const pain = numberOrNull(body.pain, 0, 10);
+  if (pain === null) throw Object.assign(new Error('Indica el dolor de 0 a 10.'), { status: 400 });
+  const answer = {
+    workout_id: workoutId, workout_date: item.workout_date, title: item.title, window, pain,
+    stiffness: body.stiffness === true, function_ok: body.function_ok !== false,
+    note: sanitiseText(body.note, 500), answered_at: new Date().toISOString(), by: userId,
+  };
+  const row = await v2FollowupRow(athleteId);
+  const keep = addDays(due.today, -120);
+  const answers = [...(Array.isArray(row?.template_data?.answers) ? row.template_data.answers : []).filter(a => a.workout_date >= keep), answer];
+  await saveV2Followups(athleteId, { ...(row?.template_data || {}), answers });
+  const alert = pain >= 3 || answer.function_ok === false;
+  return { saved: true, answer, alert, message: alert ? 'Gracias. Tu entrenador lo verá antes de subir nada.' : 'Gracias. Todo en orden.' };
+}
+
 // ---------- Hábitos diarios ----------
 // Una fila interna de workout_templates por atleta (categoría __runflow_habits__, no sale en la biblioteca) con los
 // hábitos que elige el coach (máximo 6) y lo marcado cada día (se guardan los últimos 120 días).
@@ -6132,6 +6217,15 @@ async function api(req, res, url) {
     return sendJson(res, 200, { date: today, athletes: out });
   }
 
+  const coachV2FollowupsMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/v2\/followups$/);
+  if (coachV2FollowupsMatch && method === 'GET') {
+    const athleteId = decodeURIComponent(coachV2FollowupsMatch[1]);
+    await ensureCoachAccess(session, athleteId);
+    if (plannerV2Mode() === 'off') return sendJson(res, 200, { enabled: false, answers: [] });
+    const row = await v2FollowupRow(athleteId);
+    return sendJson(res, 200, { enabled: true, answers: (row?.template_data?.answers || []).slice(-60).reverse() });
+  }
+
   const coachHabitsMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/habits$/);
   if (coachHabitsMatch && ['GET', 'PUT'].includes(method)) {
     const athleteId = decodeURIComponent(coachHabitsMatch[1]);
@@ -6403,6 +6497,13 @@ async function api(req, res, url) {
     requireRole(session, 'athlete');
     if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
     return sendJson(res, 200, await athleteDailySignal(session.athlete_id, url.searchParams.get('refresh') === '1'));
+  }
+
+  if (pathname === '/api/athlete/v2/followups' && ['GET', 'POST'].includes(method)) {
+    requireRole(session, 'athlete');
+    if (!session.athlete_id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
+    if (method === 'POST') return sendJson(res, 200, await answerV2Followup(session.athlete_id, session.user.id, await readJson(req)));
+    return sendJson(res, 200, await athleteV2Followups(session.athlete_id));
   }
 
   if (pathname === '/api/athlete/habits' && method === 'GET') {
