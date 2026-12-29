@@ -559,8 +559,10 @@
     // Fuerza de la semana y días en los que cabe, según dónde caigan las sesiones duras.
     const sp = strengthPlanFor(answers, race, week.phase, week.type);
     const strengthEligible = allDays.filter(day => canDo(day, 'strength') && (raceDay < 0 || day.day < raceDay - 2));
-    // Fuerza guiada en el gimnasio: cita fija de la ficha (salvo la semana de la carrera).
-    const fixedGym = week.type === 'competition' ? [] : strengthEligible.filter(day => day.gym && day.strength_minutes);
+    // Fuerza guiada en el gimnasio: cita fija de la ficha, también en la semana de la carrera.
+    // Solo se quitan las clases de los 2 días antes de la carrera (strengthEligible): ahí el conector
+    // y el entrenador ven la clase como pendiente de decidir, no se borra en silencio.
+    const fixedGym = strengthEligible.filter(day => day.gym && day.strength_minutes);
     const afterGym = day => fixedGym.some(gym => gym.day === day.day - 1);
     let free = daysUsable.filter(day => !plan.has(day.day) && !afterRace(day));
     // Mejor que la calidad no caiga el día siguiente al gimnasio, si hay otros días.

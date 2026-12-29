@@ -101,7 +101,7 @@ test('03 · clases en semana de competición con cuota de fuerza cero: martes pu
   assert.equal(out.target_week.days[1].workouts.filter(w => w.guided_strength).length, 1);
 });
 
-test('03b · el motor guiado quita hoy la clase fija en semana de competición (fallo reproducido; arreglo en un cambio aparte)', () => {
+test('03b · el motor guiado mantiene las clases fijas en la semana de competición', () => {
   const library = require('../assistant-planner.js').libraryRows();
   const a = { race: '10K', race_date: '2027-01-10', race_name: '10K prueba', goal_mode: 'terminar', level: 'regular', long_day: 6, strength: 0, start_date: '2026-11-02', days: P.daysFromProfile({ availability: days({ 2: gymDay(55), 4: gymDay(45), 6: runDay(45), 7: runDay(90) }) }) };
   const st = P.buildStructure(a);
@@ -112,8 +112,7 @@ test('03b · el motor guiado quita hoy la clase fija en semana de competición (
   const before = st.weeks[st.weeks.length - 2];
   const gymBefore = P.buildWeekSessions(a, st, before, library).filter(s => (s.blocks || []).some(b => b.guided_gym));
   assert.equal(gymBefore.length, 2, 'la semana anterior sí trae las dos clases');
-  // Comportamiento actual: 0 clases en la semana de la carrera. El conector lo detecta como missing_from_plan (caso 03).
-  assert.equal(gym.length, Number(process.env.EXPECT_COMPETITION_GYM ?? 0));
+  assert.equal(gym.length, 2, 'las dos clases fijas siguen en la semana de la carrera');
 });
 
 // ---------- 04 ----------
