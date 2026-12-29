@@ -118,3 +118,23 @@ Reversión: volver a `off` (o quitar la variable). No hay cambios de base de dat
   coherentes; los demás criterios dependen de la semana (entrega 3).
 - Estado: código escrito y probado. La dosis de entrada aún no se coloca en el calendario:
   eso lo hace la entrega 3. Bandera apagada.
+
+### Entrega 3 · Método (M3), semana (M4) y respuesta básica (M5)
+
+- Código:
+  - `public/js/planner-v2-week.js`: `chooseMethods`, `buildSeason` (temporada provisional hasta A,
+    fases que se pasan por respuesta y no por fecha), `buildNextWeek` y la ruta común
+    `planPreview(snapshot)` → perfil, carrera, revisión, método, temporada, semana y auditoría.
+  - `public/js/planner-v2-response.js`: `reviewResponse` (mantener, progresar, consolidar,
+    reducir, revisar) y la escalera de caminar y trotar del piloto.
+  - `scripts/planner-v2-adapter.cjs`: adaptador para la aceptación del paquete. Solo traduce.
+- Cómo se construye la semana: primero las citas fijas (gimnasio), después los días bloqueados
+  (domingo con carrera, carreras C), luego la carrera desde la última dosis tolerada: en
+  iniciación dos salidas separadas al menos dos días; si ya corre, su frecuencia y su volumen,
+  con la larga en el día con más tiempo y la calidad solo con historial y lejos de la larga.
+  Más días libres no suben la dosis. La fuerza va en días sin carrera y no antes de un día duro.
+- Pruebas: `scripts/test-planner-v2-week.cjs` (14), incluidas las 128 combinaciones de días.
+- Aceptación del paquete: **60/60** con `node pruebas/aceptacion.cjs scripts/planner-v2-adapter.cjs`.
+  Ojo: eso prueba el motor con datos sintéticos, no la app ni atletas reales.
+- Estado: código escrito y probado. Aún no conectado a la pantalla ni a datos reales
+  (lectura del snapshot desde Supabase e Intervals: entrega 6). Bandera apagada.
