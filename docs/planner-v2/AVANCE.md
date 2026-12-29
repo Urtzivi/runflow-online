@@ -189,3 +189,40 @@ Reversión: volver a `off` (o quitar la variable). No hay cambios de base de dat
 - Pruebas: `scripts/test-planner-v2-library.cjs` (6), con filas sintéticas.
 - Pendiente: que el motor V2 elija sesiones de la biblioteca (hoy usa sus propias plantillas
   de bloques) y la pantalla de revisión de filas para el coach (entrega 6).
+
+### Entrega 6 · Pantalla del Coach con la propuesta V2 a partir de datos reales
+
+- Código:
+  - `planner-v2-snapshot.js` (puro): convierte lo guardado en RunFlow en el «snapshot» del motor.
+    Historial = mediana de las 4 semanas completas anteriores (salidas, minutos y la larga
+    habitual, no el récord) + racha de semanas seguidas. Si no se pueden leer las actividades
+    queda `dataStatus.activities = 'error'` y el historial en null: **un fallo de lectura no es
+    historial vacío**. Sin reloj manda la entrevista del entrenador. La prueba sale de la
+    temporada guiada; en asfalto la bajada es 0, en trail se pregunta. Semana anterior: salidas
+    hechas, RPE, dolor y respuesta del día siguiente (entrega 4). Incidencia abierta → dolor.
+  - `server.js`:
+    - Entrevista del entrenador en `workout_templates` (categoría interna
+      `__runflow_v2_profile__`, oculta de la biblioteca; en demo también se oculta ahora).
+    - `GET /api/coach/athletes/:id/v2/preview` (solo lectura), `PUT …/v2/interview`,
+      `POST …/v2/draft` y `GET /api/coach/planner-v2/status`. Con la bandera en `off` todas
+      responden `{ enabled: false }` y no leen nada más.
+    - «Guardar como borrador» pasa por `saveWeek` (mismo guardado y mismo auditor), solo si el
+      auditor no bloquea, y **nunca pisa** una semana que ya tenga sesiones o esté publicada.
+      Se guarda como borrador: el entrenador lo revisa y lo publica como siempre.
+  - `public/js/coach-planner-v2.js` (cargado en `coach.html`): tarjeta «Propuesta V2 · PILOTO»
+    arriba de Planificación, solo si la bandera está en `shadow` u `on`. Enseña perfil e
+    historial, prueba y viabilidad, decisión de la semana con motivos, auditor, preguntas
+    pendientes, cada sesión con para qué / sale bien si / si hay que acortar / por qué, las
+    respuestas «¿Cómo estás hoy?» y el formulario de entrevista.
+- Probado en demo (datos ficticios: Ibon con 3 salidas/semana, gimnasio el martes y un 10K):
+  propuesta de 4 sesiones (gimnasio 60, rodajes 40 y 40, larga 65), auditor sin bloqueos,
+  borrador guardado y visible en Planificación; segundo guardado rechazado. Con la bandera
+  apagada no aparece nada. Capturas: `coach-propuesta-v2.png` y
+  `coach-propuesta-v2-guardada.png` en los archivos del proyecto (carpeta planificador-v2).
+- Pruebas: `scripts/test-planner-v2-snapshot.cjs` (6), incluido el caso del fallo original
+  (nuevo, 7×30, 10K) construido como lo leería RunFlow: como mucho 2 salidas y ningún día
+  pasa de 30 min. Todas las suites (31) y la aceptación del paquete (60/60) pasan.
+- No probado: contra datos reales de Supabase (solo demo y sintéticos). La primera prueba real
+  debería ser con la bandera en `shadow` y solo mirando la tarjeta, sin guardar.
+- Pendiente: elegir sesiones de la biblioteca en vez de las plantillas propias, revisión de las
+  70 filas nuevas desde pantalla, y aviso al entrenador cuando una respuesta trae dolor.
