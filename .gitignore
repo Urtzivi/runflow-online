@@ -1,0 +1,7 @@
+# Planificador V2: el paquete de instrucciones y su carpeta privada (catálogo, Excel,
+# parche antiguo) nunca entran en el repositorio, que es público.
+RunFlow_V2/
+**/privado/
+*.xlsx
+.env
+node_modules/
