@@ -234,7 +234,9 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
   const planned = workouts.map(w => {
     const date = String(w.workout_date).slice(0, 10);
     const done = acts.find(a => String(a.workout_id) === String(w.id)) || null;
-    return clean({ ...plannedView(w), hecha: Boolean(done), actividad: done ? done.name : null, cumplimiento_pct: done ? I.compliance(done, w) : null, dia_pasado: date < I.addDaysIso(weekEnd, 1) });
+    // Una sesión confirmada a mano (sin reloj) también cuenta como hecha.
+    const manual = done ? null : [...logs].reverse().find(l => String(l.workout_id) === String(w.id) && ['completed', 'partial'].includes(l.status)) || null;
+    return clean({ ...plannedView(w), hecha: Boolean(done || manual), hecha_por: done ? 'actividad' : manual ? 'registro_manual' : null, minutos_registro_manual: manual ? num(manual.actual_duration_min) : null, actividad: done ? done.name : null, cumplimiento_pct: done ? I.compliance(done, w) : null, dia_pasado: date < I.addDaysIso(weekEnd, 1) });
   });
   const plannedMin = workouts.reduce((s, w) => s + (num(w.planned_duration_min) || 0), 0);
   const doneMin = acts.reduce((s, a) => s + (num(a.duration_sec) || 0) / 60, 0);
@@ -250,6 +252,8 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
   const evo = I.weeklyEvolution(history, weekEnd, 5).weeks.map(w => ({ lunes: w.week_start, km: w.km, minutos: Math.round(w.duration_sec / 60), desnivel_m: w.elevation_m, carga: w.load, sesiones: w.sessions, min_suave: Math.round(w.zone_easy_sec / 60), min_medio: Math.round(w.zone_mid_sec / 60), min_duro: Math.round(w.zone_hard_sec / 60) }));
   const weekMetrics = metrics.filter(m => String(m.metric_date).slice(0, 10) >= weekStart);
   const baseMetrics = metrics.filter(m => String(m.metric_date).slice(0, 10) < weekStart);
+  // daily_metrics guarda el sueño en segundos (sleep_sec); sleep_hours se mantiene por si alguna fila antigua lo trae.
+  const avgSleep = rows => avg(rows.map(r => ({ h: num(r.sleep_sec) !== null ? num(r.sleep_sec) / 3600 : num(r.sleep_hours) })), 'h');
   const avg = (rows, k) => { const v = rows.map(r => num(r[k])).filter(x => x !== null); return v.length ? r1(v.reduce((s, x) => s + x, 0) / v.length) : null; };
 
   const gaps = [];
@@ -270,7 +274,7 @@ async function weekReview({ sb, detail, proposals, listDrafts }, coachId, athlet
     actividades: sessions,
     sensaciones: clean({ rpe_medio: rpes.length ? r1(rpes.reduce((s, x) => s + x, 0) / rpes.length) : null, molestias_max: pains.length ? Math.max(...pains) : null, comentarios: comments }),
     chequeos_diarios: checkins,
-    recuperacion: clean({ sueno_h_semana: avg(weekMetrics, 'sleep_hours'), sueno_h_4_semanas_antes: avg(baseMetrics, 'sleep_hours'), vfc_semana: avg(weekMetrics, 'hrv'), vfc_4_semanas_antes: avg(baseMetrics, 'hrv'), pulso_reposo_semana: avg(weekMetrics, 'resting_hr'), pulso_reposo_antes: avg(baseMetrics, 'resting_hr'), forma_tsb_final: weekMetrics.length ? r0(num(weekMetrics[weekMetrics.length - 1].form)) : null }),
+    recuperacion: clean({ sueno_h_semana: avgSleep(weekMetrics), sueno_h_4_semanas_antes: avgSleep(baseMetrics), vfc_semana: avg(weekMetrics, 'hrv'), vfc_4_semanas_antes: avg(baseMetrics, 'hrv'), pulso_reposo_semana: avg(weekMetrics, 'resting_hr'), pulso_reposo_antes: avg(baseMetrics, 'resting_hr'), forma_tsb_final: weekMetrics.length ? r0(num(weekMetrics[weekMetrics.length - 1].form)) : null }),
     ultimas_5_semanas: evo,
     datos_que_faltan: gaps,
   };
