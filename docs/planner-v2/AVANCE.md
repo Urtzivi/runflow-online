@@ -95,3 +95,26 @@ Reversión: volver a `off` (o quitar la variable). No hay cambios de base de dat
 - Pendiente: S01 con las incidencias reales (`RUNFLOW_GUIDED_INCIDENTS`) y las respuestas a 24 h
   (entregas 2 y 4). Mostrar los hallazgos en la pantalla del Coach (entrega 6).
 - Estado: código escrito y probado. Bandera apagada. Sin piloto ni despliegue.
+
+### Entrega 2 · Perfil del atleta (M1) y carrera (M2)
+
+- Código: `public/js/planner-v2-profile.js` (puro, Node y navegador).
+  - `assessAthlete(snapshot)`: 7 perfiles (marcha, reinicio, activo, principiante, regular,
+    avanzado, alto rendimiento) y «por valorar» si faltan datos. Capacidades por separado
+    (impacto, continuidad, calidad, bajada, fuerza, recuperación) con estado y evidencias.
+    Seguridad primero: dolor, marcha alterada, dolor al día siguiente o menor de edad → bloqueo
+    y preguntas. Sin respuesta del día siguiente no se sube. Nunca «regular» por falta de datos.
+  - `analyseDemands(snapshot, profile)`: familia (6 de compatibilidad, conservando la distancia
+    real), D+ y D− por separado (D− desconocido se pregunta, no se deduce), viabilidad
+    (viable / condicionada / revisar) con semanas mínimas de piloto por perfil, brechas de
+    terreno y bajada, B cerca de A, C como carga.
+  - `entryPrescription(profile)`: dosis de entrada del piloto. Reinicio: 2 × 25 min
+    (5 andar + 6 × (30 s trote + 2 min andar) + 5 andar) = 3 min de trote por salida.
+    Activo: hasta 3 × 25 min con 6 × (1 min + 1 min 30 s). Sin opcionales.
+- Auditor: S01 lee la incidencia abierta real («Ha pasado algo», `RUNFLOW_GUIDED_INCIDENTS`):
+  en «parado» o «sin correr» bloquea la carrera de esa semana.
+- Pruebas: `scripts/test-planner-v2-profile.cjs` (16) y una más en el auditor. Pasan todas.
+- Contra los 60 casos sintéticos del paquete (fuera del repo): perfiles y viabilidad
+  coherentes; los demás criterios dependen de la semana (entrega 3).
+- Estado: código escrito y probado. La dosis de entrada aún no se coloca en el calendario:
+  eso lo hace la entrega 3. Bandera apagada.

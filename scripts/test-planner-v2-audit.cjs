@@ -152,3 +152,13 @@ test('cada hallazgo lleva código, severidad válida y versión de política',()
   for(const f of audit.findings){assert.ok(A.RULES[f.ruleId]);assert.ok(['bloqueo','revision','aviso'].includes(f.severity));assert.equal(f.policyVersion,A.POLICY.version);}
   assert.match(A.summary(audit),/\[P01\]/);
 });
+
+test('una incidencia abierta en «sin correr» o «parado» bloquea la carrera; en vuelta no',()=>{
+  const stop=A.restrictionsFromIncidents([{kind:'lesion',pain:4,can_run:false}],P);
+  assert.equal(stop.stopRunning,true);assert.equal(stop.state,'sin_correr');
+  assert.equal(A.restrictionsFromIncidents([{kind:'enfermedad'}],P).state,'parado');
+  assert.equal(A.restrictionsFromIncidents([{kind:'lesion',pain:1,can_run:true}],P),null);
+  assert.equal(A.restrictionsFromIncidents([{kind:'lesion',pain:6,closed:true}],P),null);
+  const audit=A.auditWeek({weekStart:WEEK,workouts:[easy('2027-01-05')],days:days(60),restrictions:stop});
+  assert.ok(has(audit,'S01'));
+});
