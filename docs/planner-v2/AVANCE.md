@@ -165,3 +165,27 @@ Reversión: volver a `off` (o quitar la variable). No hay cambios de base de dat
   hecha ayer → aparece la pregunta → respuesta guardada → deja de aparecer → el coach la ve.
 - Pendiente: avisar al coach de una respuesta con dolor (hoy solo queda guardada) y pintar la
   tarjeta semanal en el Coach (entrega 6).
+
+### Entrega 5 · Biblioteca nueva en espera (importador)
+
+- Código:
+  - `public/js/planner-v2-library.js` (puro): `validateRows` informa por ID (existente, nuevo
+    válido en espera, conflicto, inválido). Valida campos obligatorios, formato de ID, IDs
+    repetidos, nivel 1-5, tiempo, «No usar si», progresiones que no existen y ciclos. Suma el
+    texto del bloque principal (con y sin la última pausa) y lo compara con el tiempo declarado,
+    sin cambiar la sesión. Conserva recuperación, material, compatibilidad, exclusiones,
+    comparabilidad y ajuste. Las celdas vacías quedan en null. Mapeo versionado.
+  - `scripts/planner-v2-library-import.cjs`: simula por defecto. Con `--out` guarda un catálogo
+    privado **fuera del repositorio** (se niega a escribir dentro). Importar dos veces no duplica.
+    Ninguna fila queda activa (`eligible: false`) y las de fatiga quedan bloqueadas en iniciación.
+- Resultado con el Excel privado (70 filas, fuera del repo): 40 con conflicto de duración
+  (entre ellas RUN-FR-5K-01: declara 55, suma 62 o 61) y 30 válidas en espera, de las que 29
+  no se pueden sumar solas y hay que revisarlas a mano. Ninguna activa.
+- Hallazgo en la biblioteca actual (307): con la misma regla, 101 sesiones declaran un tiempo
+  distinto de lo que suman sus partes (p. ej. RUN-THR-01 declara 46 y suma 47-49), 163 no se
+  pueden sumar solas y 43 cuadran. Algunas pueden ser solo una forma distinta de escribir el
+  bloque principal (que ya incluya el calentamiento). El motor V1 usa el tiempo declarado para
+  encajar los días: es una de las causas de que se pase de los minutos de la ficha.
+- Pruebas: `scripts/test-planner-v2-library.cjs` (6), con filas sintéticas.
+- Pendiente: que el motor V2 elija sesiones de la biblioteca (hoy usa sus propias plantillas
+  de bloques) y la pantalla de revisión de filas para el coach (entrega 6).
