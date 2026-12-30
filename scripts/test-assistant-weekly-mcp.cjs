@@ -47,7 +47,7 @@ const writes = () => db.stats.writes.filter(w => !(w.table === 'workout_template
 
 test('initialize anuncia la versión nueva del servicio', async () => {
   const r = await rpc(tokens.claude, 'initialize', {});
-  assert.equal(r.data.result.serverInfo.version, '1.1.0');
+  assert.equal(r.data.result.serverInfo.version, '1.2.0');
 });
 
 test('Claude (read+draft) sigue viendo el catálogo completo, ahora con la herramienta nueva', async () => {

@@ -721,9 +721,17 @@
   }
 
   const OPTIONAL = 'Opcional';
+  // v1.1 (RF-09): la tabla workouts no tiene columna optional; la marca viaja en runflow_meta para que no se pierda al guardar.
+  function markOptionalMeta(session) {
+    if (!Array.isArray(session.blocks)) session.blocks = [];
+    const meta = session.blocks.find(b => b && b.type === 'runflow_meta');
+    if (meta) meta.optional = true; else session.blocks.push({ type: 'runflow_meta', library_id: null, guided_plan: true, optional: true });
+    return session;
+  }
   function makeOptional(session) {
-    if (session.optional) return;
+    if (session.optional) { markOptionalMeta(session); return; }
     session.optional = true;
+    markOptionalMeta(session);
     session.priority = 'C';
     session.title = `${OPTIONAL} · ${session.title}`;
     session.summary = `Propuesta, no obligatorio: solo si tiene ganas y tiempo · ${session.summary}`;
@@ -1100,7 +1108,7 @@
     if (state === 'parado' && can.has('walk')) {
       spacedDays(usable.filter(day => canDo(day, 'walk')), 2).forEach(day => {
         const s = altSession('walk', dateOf(day), Math.min(room(day), 25), false);
-        s.title = `Opcional · ${s.title}`; s.optional = true; s.summary = 'Solo si no duele · paseo tranquilo';
+        s.title = `Opcional · ${s.title}`; s.optional = true; markOptionalMeta(s); s.summary = 'Solo si no duele · paseo tranquilo';
         sessions.push(s);
       });
     }
