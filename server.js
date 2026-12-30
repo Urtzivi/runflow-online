@@ -5832,14 +5832,19 @@ async function api(req, res, url) {
   if (weekMatch && method === 'PUT') {
     const athleteId = weekMatch[1];
     await ensureCoachAccess(session, athleteId);
-    return sendJson(res, 200, { week: await saveWeek(athleteId, await readJson(req), false) });
+    const body = await readJson(req);
+    // v1.1: verificador deportivo en el servidor (solo bloquea con RUNFLOW_DECISION_ENGINE=on).
+    if (globalThis.__runflowCoachWeekGate) await globalThis.__runflowCoachWeekGate(session.user.id, athleteId, body);
+    return sendJson(res, 200, { week: await saveWeek(athleteId, body, false) });
   }
 
   const publishMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/week\/publish$/);
   if (publishMatch && method === 'POST') {
     const athleteId = publishMatch[1];
     await ensureCoachAccess(session, athleteId);
-    return sendJson(res, 200, await publishWeekWithSync(athleteId, await readJson(req)));
+    const body = await readJson(req);
+    if (globalThis.__runflowCoachWeekGate) await globalThis.__runflowCoachWeekGate(session.user.id, athleteId, body);
+    return sendJson(res, 200, await publishWeekWithSync(athleteId, body));
   }
 
   const intervalsPreviewMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/intervals-preview$/);

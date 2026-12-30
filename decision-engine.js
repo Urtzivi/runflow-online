@@ -88,7 +88,7 @@ function plannedCost(w) {
   const kind = disciplineOf(w);
   if (kind === 'strength') {
     const rpe = Array.isArray(w.rpe_target) ? Math.max(...w.rpe_target) : (num(w.rpe_target) ?? P.expectedRpe(w));
-    return { kind, hard: rpe !== null && rpe >= 7, rpe_target: rpe, intensity_known: rpe !== null };
+    return { kind, hard: rpe !== null && rpe >= 7, rpe_target: rpe, intensity_known: rpe !== null, optional: Boolean(w.optional || metaOf(w).optional) };
   }
   const blocks = (Array.isArray(w.blocks) ? w.blocks : []).filter(b => b && b.type !== 'runflow_meta');
   const hardBlock = blocks.some(b => ['central', 'steady'].includes(b.type) && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`));
@@ -385,7 +385,6 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
   const sg = signals || {};
   const res = (reservations || sg.reservations || []).filter(r => r.required !== false && String(r.date) >= from);
   const avail = new Map((sg.availability || []).map(d => [d.date, d]));
-  const footballDates = new Set(((sg.football || {}).scheduled || []).map(x => `${x.date}|${x.kind === 'strength' ? 'strength' : 'football'}`));
   const mode = (sg.athlete || {}).mode || 'unknown';
   const primary = mode === 'football' ? ['football'] : mode === 'bike' ? ['bike'] : ['running', 'trail', 'run'].includes(mode) ? ['run', 'trail'] : [];
 
@@ -403,15 +402,30 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     const w = list.find(x => isStrength(x) && x.workout_date === r.date && !commitmentOf.has(x));
     if (w) commitmentOf.set(w, r);
   }
+  // Igual con el programa de fútbol: cada entreno/partido/fuerza oficial se empareja con UNA sesión de ese día.
+  const programOf = new Map();
+  for (const item of ((sg.football || {}).scheduled || []).filter(x => String(x.date) >= from)) {
+    const family = item.kind === 'strength' ? 'strength' : 'football';
+    const w = list.find(x => x.workout_date === item.date && !commitmentOf.has(x) && !programOf.has(x) && (family === 'strength' ? isStrength(x) : disciplineOf(x) === 'football'));
+    if (w) programOf.set(w, item);
+  }
+  // Exposición POTENCIAL por disciplina: también cuenta lo opcional (lo que el plan permite hacer).
   const perDayKind = new Map();
+  let hardCount = 0;
   list.forEach((w, i) => {
     const cost = plannedCost(w);
     const kind = cost.kind;
     const ref = { index: i, date: w.workout_date || w.day || null, title: w.title || w.type || null };
     const reservation = commitmentOf.get(w) || null;
     const part = participationOf(w);
-    const fromProgram = footballDates.has(`${w.workout_date}|${kind === 'strength' ? 'strength' : 'football'}`) && (kind === 'football' || kind === 'strength');
-    const commitment = Boolean(reservation) || fromProgram;
+    const programItem = programOf.get(w) || null;
+    const commitment = Boolean(reservation) || Boolean(programItem);
+    if (cost.hard) hardCount += 1;
+    // Compromiso del programa modificado (más largo o más corto): también es un cambio, no solo añadir.
+    if (programItem && num(programItem.minutes) !== null && !part) {
+      const minutes = num(w.planned_duration_min);
+      if (minutes === null || Math.abs(minutes - num(programItem.minutes)) > 10) add('FIXED_COMMITMENT_CHANGED', 'block', `${ref.date}: el programa marca ${programItem.minutes} min de ${programItem.kind === 'strength' ? 'fuerza' : 'fútbol'} y el plan pone ${minutes ?? 'sin duración'}. Una modificación también se comprueba; si debe adaptarse, se marca la participación.`, { workout: ref });
+    }
 
     // Intensidad bloqueada: también si es opcional.
     if (cost.hard && kind !== 'strength' && blockC('NO_INTENSITY_PENDING_REVIEW') && scopeCovers(c('NO_INTENSITY_PENDING_REVIEW').scope, kind)) {
@@ -446,7 +460,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
       add('OPTIONAL_DOUBLE_NOT_ADVISED', 'warn', `${ref.date}: complemento opcional el día de la clase con la tolerancia por confirmar. No es obligatorio y no se penaliza si no lo hace.`, { workout: ref });
     }
     const key = kind;
-    perDayKind.set(key, (perDayKind.get(key) || 0) + (cost.optional ? 0 : (num(w.planned_duration_min) || 0)));
+    perDayKind.set(key, (perDayKind.get(key) || 0) + (num(w.planned_duration_min) || 0));
     blockSemanticIssues(w).forEach(issue => add(issue.code, 'block', issue.text, { workout: ref }));
   });
   // Reservas que el plan ha quitado (también un plan vacío explícito, p. ej. clear_week).
@@ -463,7 +477,13 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
       if (!planned) continue;
       const base = num(ref[k]);
       if (base === null) add('EXPOSURE_UNVERIFIABLE', 'block', `${k}: ${planned} min previstos y no hay exposición reciente confirmada para comprobar que no aumenta.`);
-      else if (planned > base + 5) add('EXPOSURE_INCREASE_BLOCKED', 'block', `${k}: ${planned} min previstos frente a ${base} min/semana confirmados, con una restricción de no aumentar.`);
+      else if (planned > base + 5) add('EXPOSURE_INCREASE_BLOCKED', 'block', `${k}: ${planned} min previstos (incluidos los opcionales) frente a ${base} min/semana confirmados, con una restricción de no aumentar.`);
+    }
+    // «No aumentar intensidad»: sesiones intensas previstas frente a las confirmadas; sin referencia, no se puede comprobar.
+    if (scoped.scope.includes('intensity') && hardCount) {
+      const baseHard = num((sg.history || {}).hard_sessions_per_week);
+      if (baseHard === null) add('INTENSITY_UNVERIFIABLE', 'block', `${hardCount} sesión(es) intensa(s) prevista(s) y no hay intensidad reciente confirmada para comprobar que no aumenta.`);
+      else if (hardCount > baseHard) add('INTENSITY_INCREASE_BLOCKED', 'block', `${hardCount} sesiones intensas previstas frente a ${baseHard}/semana confirmadas, con una restricción de no aumentar la intensidad.`);
     }
   }
   if (plannedRunMinutes && referenceRunMinutes !== null && referenceRunMinutes !== undefined && blockC('NO_PROGRESSION') && plannedRunMinutes > Math.max(referenceRunMinutes, 1) * 1.1) {

@@ -343,3 +343,103 @@ test('Alta · minutos de carrera: solo run/trail (un paseo o la bici no son carr
   assert.equal(out.decision.verifier && out.plan_check.planned_minutes_by_discipline.run, 40);
   assert.equal(out.plan_check.planned_minutes_by_discipline.bike, 90);
 });
+
+// ---------- Segunda revisión (commit a85fa50): tres casos reproducidos por el revisor ----------
+const DE = require('../decision-engine.js');
+const baseSignals = over => ({ athlete: { mode: 'running', mode_confirmed: true, is_minor: false, objective: '10K', experience: 'regular', availability_configured: true, history_coverage: 'ok', restrictions_known: true }, restrictions_status: 'ok', reservations: [], recent_sessions: [], history: { avg_run_minutes: 30, minutes_by_discipline: { run: 30 }, consistent_weeks: 6 }, ...over });
+const easy = (date, min, extra = {}) => ({ workout_date: date, sport: 'Run', title: 'Rodaje suave', planned_duration_min: min, blocks: [{ type: 'steady', name: 'Rodaje', duration_min: min, target: 'Z2' }], ...extra });
+
+test('R2.1 · «no aumentar carrera»: 30 obligatorios + 30 opcionales frente a 30 confirmados se bloquea (exposición potencial)', () => {
+  const s = baseSignals({ restrictions: [{ id: 'r', text: 'No subir carrera', scope: ['run'], active: true, no_increase: true }] });
+  const d = DE.decide(s);
+  const check = DE.sportingCheck({ workouts: [easy(day(1), 30), easy(day(3), 30, { optional: true })], decision: d, signals: s, explicitPlan: true });
+  assert.equal(check.sporting, 'block');
+  assert.ok(check.reasons.some(r => r.code === 'EXPOSURE_INCREASE_BLOCKED'), JSON.stringify(check.reasons.map(r => r.code)));
+  const ok = DE.sportingCheck({ workouts: [easy(day(1), 30)], decision: d, signals: s, explicitPlan: true });
+  assert.ok(!ok.reasons.some(r => r.code.startsWith('EXPOSURE')), 'igual que lo confirmado sí pasa');
+});
+
+test('R2.2 · «no aumentar intensidad»: una sesión Z4 se bloquea si sube o si no hay referencia', () => {
+  const s = baseSignals({ restrictions: [{ id: 'r', text: 'Sin subir intensidad', scope: ['intensity'], active: true, no_increase: true }] });
+  const d = DE.decide(s);
+  const z4 = { workout_date: day(2), sport: 'Run', title: 'Umbral', planned_duration_min: 45, blocks: [{ type: 'central', name: '3x8', repetitions: 3, work_value: 8, work_unit: 'min', recovery_value: 3, recovery_unit: 'min', target: 'Z4' }] };
+  const unknownRef = DE.sportingCheck({ workouts: [z4], decision: d, signals: s, explicitPlan: true });
+  assert.ok(unknownRef.reasons.some(r => r.code === 'INTENSITY_UNVERIFIABLE'), JSON.stringify(unknownRef.reasons.map(r => r.code)));
+  const withRef = DE.sportingCheck({ workouts: [z4, { ...z4, workout_date: day(4) }], decision: d, signals: { ...s, history: { ...s.history, hard_sessions_per_week: 1 } }, explicitPlan: true });
+  assert.ok(withRef.reasons.some(r => r.code === 'INTENSITY_INCREASE_BLOCKED'));
+  const same = DE.sportingCheck({ workouts: [z4], decision: d, signals: { ...s, history: { ...s.history, hard_sessions_per_week: 1 } }, explicitPlan: true });
+  assert.ok(!same.reasons.some(r => r.code.startsWith('INTENSITY_')), 'la misma intensidad que la confirmada pasa');
+});
+
+test('R2.3 · fútbol, menor, «no aumentar complementaria»: fuerza oficial de 30 min + otra de 30 el mismo día se bloquea; alargar la oficial también', () => {
+  const s = { athlete: { mode: 'football', mode_confirmed: true, is_minor: true, objective: 'Fútbol', experience: 'club', availability_configured: true, history_coverage: 'ok', restrictions_known: true },
+    restrictions_status: 'ok', reservations: [], restrictions: [{ id: 'r', text: 'Sin carga extra', scope: ['supplemental_load'], active: true, no_increase: true }],
+    football: { program_detected: true, confirmed_units: 4, scheduled: [{ date: day(4), kind: 'strength', minutes: 30 }], match_confirmed: null }, history: { minutes_by_discipline: {} } };
+  const d = DE.decide(s);
+  const str = (min, title) => ({ workout_date: day(4), sport: 'Strength', is_strength: true, title, planned_duration_min: min });
+  const twice = DE.sportingCheck({ workouts: [str(30, 'Fuerza A'), str(30, 'Fuerza extra')], decision: d, signals: s, explicitPlan: true });
+  assert.equal(twice.reasons.filter(r => r.code === 'SUPPLEMENTAL_LOAD_BLOCKED').length, 1, JSON.stringify(twice.reasons.map(r => r.code)));
+  const longer = DE.sportingCheck({ workouts: [str(60, 'Fuerza A')], decision: d, signals: s, explicitPlan: true });
+  assert.ok(longer.reasons.some(r => r.code === 'FIXED_COMMITMENT_CHANGED'), 'una modificación también se comprueba');
+  const same = DE.sportingCheck({ workouts: [str(30, 'Fuerza A')], decision: d, signals: s, explicitPlan: true });
+  assert.ok(!same.reasons.some(r => ['SUPPLEMENTAL_LOAD_BLOCKED', 'FIXED_COMMITMENT_CHANGED'].includes(r.code)));
+});
+
+// ---------- Escrituras: guardar/publicar del entrenador, aprobación atómica, fútbol y temporada ----------
+test('R2 · guardar/publicar desde la web del entrenador: en sombra no calcula nada; en «on» bloquea (409) y una nota solo vale si no son restricciones', async () => {
+  const body = { week_start: nextMonday, workouts: [{ workout_date: day(1), sport: 'Run', title: 'Fartlek', planned_duration_min: 45, priority: 'B', blocks: fartlekBlocks }] };
+  const calls = db.stats.calls;
+  assert.equal(await globalThis.__runflowCoachWeekGate(COACH, A, body), null);
+  assert.equal(db.stats.calls, calls, 'sombra: la web del entrenador no cambia (ni una consulta)');
+  await withMode('on', async () => {
+    await assert.rejects(globalThis.__runflowCoachWeekGate(COACH, A, body), e => e.status === 409 && e.details.some(x => x.code === 'INTENSITY_BLOCKED'));
+    const ok = await globalThis.__runflowCoachWeekGate(COACH, A, { ...body, sporting_review: { note: 'Decisión del entrenador.' } });
+    assert.equal(ok.override_note, 'Decisión del entrenador.');
+    flags.failRestrictions = true;
+    try { await assert.rejects(globalThis.__runflowCoachWeekGate(COACH, A, { ...body, sporting_review: { note: 'x' } }), e => e.status === 409); } finally { flags.failRestrictions = false; }
+  });
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.equal((src.match(/__runflowCoachWeekGate\(session\.user\.id, athleteId, body\)/g) || []).length, 2, 'guardar y publicar pasan por el verificador');
+});
+
+test('R2 · aprobar en el servidor: revalida y escribe en un solo paso (sin nota 409 y nada escrito; con nota se guarda)', async () => {
+  const saved = await call('create_week_proposal', { athlete_id: A, week_start: nextMonday, title: 'Semana', reason: 'Prueba', objetivo_atleta: 'Probar.', objetivo_coach: 'Prueba sintética.', workouts: [
+    ...[0, 2, 4].map(i => ({ workout_date: day(i), sport: 'Strength', is_strength: true, title: 'Fuerza guiada', planned_duration_min: 60, priority: 'C', blocks: adapted })),
+    { workout_date: day(1), sport: 'Run', title: 'Fartlek', priority: 'B', planned_duration_min: 45, summary: 'RPE 7-8', blocks: fartlekBlocks },
+  ] });
+  const id = saved.data.result.structuredContent.proposal.id;
+  await withMode('on', async () => {
+    const n = writes.length;
+    const blocked = await coachRest('POST', `/api/coach/assistant-proposals/${id}/approve`, {});
+    assert.equal(blocked.status, 409, JSON.stringify(blocked));
+    assert.equal(writes.length, n, 'nada escrito');
+    const ok = await coachRest('POST', `/api/coach/assistant-proposals/${id}/approve`, { sporting_review: { note: 'Lo asumo yo.' } });
+    assert.equal(ok.status, 200, JSON.stringify(ok));
+    assert.equal(ok.data.sporting_review.override_note, 'Lo asumo yo.');
+    assert.equal(writes.length, n + 1);
+    assert.equal(writes.at(-1)[0], 'draft');
+  });
+});
+
+test('R2 · fútbol: reescribir bloques de fuerza (modificación) con «no aumentar complementaria» se rechaza en «on»', async () => {
+  await withMode('on', async () => {
+    const before = nonAudit().length;
+    const r = await call('apply_football_plan', { athlete_id: F, blocks: [{ id: 'a', name: 'Fuerza A', stations: [{ name: 'Sentadilla', work: '40s', sets: 6 }] }], coach_confirmation: 'prueba' });
+    assert.equal(r.data.result.isError, true, codesOf(r).slice(0, 300));
+    assert.equal(nonAudit().length, before);
+    const cancel = await call('apply_football_plan', { athlete_id: F, add_events: [{ date: day(4), kind: 'cancel', cancel_kind: 'strength' }], coach_confirmation: 'quitar fuerza' });
+    assert.equal(cancel.data.result.isError, false, 'quitar carga sí se puede');
+  });
+});
+
+test('R2 · aprobación de temporada: el Decision Engine la revisa antes de crearla', async () => {
+  tables.workout_templates.push({ id: 'season-h', coach_user_id: COACH, athlete_id: H, category: '__runflow_assistant_proposal__', template_data: { kind: 'season', status: 'proposed' } });
+  await withMode('on', async () => {
+    const c = await coachRest('POST', '/api/coach/assistant-proposals/season-h/check', {});
+    assert.equal(c.status, 200, JSON.stringify(c));
+    assert.equal(c.data.allowed, false);
+    assert.equal(c.data.blocks[0].code, 'SEASON_INSUFFICIENT_DATA');
+    const p = await coachRest('PATCH', '/api/coach/assistant-proposals/season-h', { status: 'approved', season_id: 's1' });
+    assert.equal(p.status, 409);
+  });
+});

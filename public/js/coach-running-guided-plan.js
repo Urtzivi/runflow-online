@@ -459,10 +459,20 @@
       if (!plan.verification.ok) throw new Error(`No pasa el Verificador: ${plan.verification.failures.map(f => f.text).join(' ')}`);
       const taken = await takenWeeks(plan.structure).catch(() => []);
       if (taken.length) throw new Error(takenText(taken));
+      // v1.1: el Decision Engine revisa la propuesta justo antes de crear la temporada.
+      const check = await apiCall(`/api/coach/assistant-proposals/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' });
+      let review = {};
+      if (check && !check.allowed) {
+        const list = (check.blocks || []).map(b => `• ${b.text}`).join('\n');
+        if (!check.overridable) throw new Error(`No se puede aprobar: ${list}`);
+        const note = prompt(`El Decision Engine bloquea esta temporada:\n${list}\n\nSi aun así quieres aprobarla, escribe por qué (queda registrado):`);
+        if (!note || !note.trim()) throw new Error('Aprobación cancelada.');
+        review = { sporting_review: { note: note.trim() } };
+      }
       const library = await loadLibrary();
       const sessions = plan.structure.weeks.slice(0, SESSION_WEEKS).map(week => ({ week, items: P.buildWeekSessions(plan.a, plan.structure, week, library) }));
       const season = await persist(plan.a, plan.structure, sessions, step);
-      await apiCall(`/api/coach/assistant-proposals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved', season_id: season.id }) }).catch(() => {});
+      await apiCall(`/api/coach/assistant-proposals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved', season_id: season.id, ...review }) }).catch(() => {});
       agent.items = agent.items.filter(item => item !== proposal); agent.busy = false; agent.status = '';
       q('#rgpAgent')?.remove();
       await afterCreate(season, plan.structure);

@@ -137,6 +137,7 @@ jobs:
           node --check decision-engine.js
           node --check decision-service.js
           node --check coach-restrictions.js
+          node --check scripts/shadow-compare.cjs
           node --check assistant-weekly-context.js
           node --test scripts/test-decision-engine.cjs
           node --test scripts/test-decision-engine-mcp.cjs
