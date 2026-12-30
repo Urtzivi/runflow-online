@@ -399,6 +399,14 @@ function reconcile({ dates, workouts, activities, logs, today, tz, reviewOpen })
   return { sessions, units: allUnits, extras, ambiguous, checkins, internal_logs_ignored: L.ignored, sessionLogs: L.session };
 }
 
+const isKey = x => ['A', 'B'].includes(x.priority) && x.discipline !== 'strength';
+function volumePct(due) {
+  const withPlan = due.filter(x => num(x.planned && x.planned.minutes) > 0);
+  if (!withPlan.length) return null;
+  const planned = withPlan.reduce((t, x) => t + num(x.planned.minutes), 0);
+  const doneMin = withPlan.reduce((t, x) => t + Math.min(num(x.planned.minutes), num(x.executed_minutes) ?? (['completed', 'modified'].includes(x.status) ? num(x.planned.minutes) : 0)), 0);
+  return Math.round((doneMin / planned) * 100);
+}
 function summarise(rec, { today, endDate, reviewOpen }) {
   // Hoy cuenta si la semana está cerrada o si la sesión de hoy ya tiene resultado confirmado (hecha o saltada).
   const settledToday = s => s.date === today && ['completed', 'partial', 'modified', 'skipped_confirmed'].includes(s.status);
@@ -431,7 +439,9 @@ function summarise(rec, { today, endDate, reviewOpen }) {
   }
   const runningUnits = certain.filter(u => family(u.discipline) === 'running');
   return {
-    adherence: { required_due: due.length, done: done.length, pct: due.length ? Math.round((done.length / due.length) * 100) : null, unconfirmed: due.filter(s => s.status === 'unconfirmed').length, optional_unclear: rec.sessions.filter(s => s.optional_state === 'legacy_title_only' && s.plan_state === 'published').length, note: 'Solo sesiones obligatorias publicadas y vencidas. Sin registro no es incumplimiento: mira status. optional_unclear = «Opcional» solo en el título (dato antiguo): fuera del denominador hasta aclararlo.' },
+    adherence: { required_due: due.length, done: done.length, pct: due.length ? Math.round((done.length / due.length) * 100) : null,
+      // Volumen: minutos hechos (sin pasar de lo previsto) de las obligatorias vencidas; clave = prioridad A/B no hecha (saltada o sin hacer).
+      volume_pct: volumePct(due), key_due: due.filter(isKey).length, key_missed: due.filter(x => isKey(x) && ['skipped_confirmed', 'missed', 'not_done'].includes(x.status)).length, unconfirmed: due.filter(s => s.status === 'unconfirmed').length, optional_unclear: rec.sessions.filter(s => s.optional_state === 'legacy_title_only' && s.plan_state === 'published').length, note: 'Solo sesiones obligatorias publicadas y vencidas. Sin registro no es incumplimiento: mira status. optional_unclear = «Opcional» solo en el título (dato antiguo): fuera del denominador hasta aclararlo.' },
     status_counts: rec.sessions.reduce((acc, s) => ({ ...acc, [s.status]: (acc[s.status] || 0) + 1 }), {}),
     planned: { sessions: rec.sessions.length, published: rec.sessions.filter(s => s.plan_state === 'published').length, draft: rec.sessions.filter(s => s.plan_state === 'draft').length, minutes_published: r1(rec.sessions.filter(s => s.plan_state === 'published').reduce((s, x) => s + (x.planned.minutes || 0), 0)), minutes_due: r1(due.reduce((s, x) => s + (x.planned.minutes || 0), 0)) },
     executed: {

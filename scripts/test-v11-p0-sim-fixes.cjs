@@ -97,7 +97,7 @@ test('6 · el entrenador puede dejar constancia de «sin restricciones» (y cadu
   assert.equal(sig.athlete.restrictions_known, true);
 });
 
-test('6b · restricción resuelta con nota: estado conocido y vuelta gradual 14 días', async () => {
+test('6b · restricción resuelta con nota: estado conocido y vuelta gradual con ventana individual', async () => {
   const t = { workout_templates: [] };
   const db = makeDb(t);
   const r = await R.saveRestriction(db, { coachId: 'c', athleteId: 'a', input: { text: 'Aquiles', scope: ['run'], no_increase: true, start_date: '2027-01-01' }, now: new Date('2027-01-01T10:00:00Z') });
@@ -106,8 +106,16 @@ test('6b · restricción resuelta con nota: estado conocido y vuelta gradual 14 
   let st = await R.restrictionStatus(db, 'a', '2027-02-07');
   assert.equal(st.confirmedNone, true);
   assert.deepEqual(st.recentlyReleased.map(x => x.id), [r.id]);
+  // La ventana de vuelta es individual: restricción de 33 días (≥ 28) → 21 días; el motor filtra.
   st = await R.restrictionStatus(db, 'a', '2027-02-20');
-  assert.equal(st.recentlyReleased.length, 0, 'pasados 14 días ya no es «vuelta»');
+  assert.equal(st.recentlyReleased[0].days_since_release, 17);
+  assert.equal(st.recentlyReleased[0].restricted_days, 33);
+  const ctx = { athlete: { level: 'regular' }, history: { weeks: [] }, review: {} };
+  assert.equal(DE.signalsFromWeeklyContext(ctx, { recently_released: st.recentlyReleased }).recently_released.length, 1, 'restricción larga: a los 17 días sigue la vuelta');
+  st = await R.restrictionStatus(db, 'a', '2027-03-01');
+  assert.equal(DE.signalsFromWeeklyContext(ctx, { recently_released: st.recentlyReleased }).recently_released.length, 0, 'pasada la ventana (21 días) ya no es «vuelta»');
+  const short = [{ id: 's', released_at: '2027-02-03', days_since_release: 17, restricted_days: 10 }];
+  assert.equal(DE.signalsFromWeeklyContext(ctx, { recently_released: short }).recently_released.length, 0, 'restricción corta: 14 días');
 });
 
 test('7 · un objetivo de ciclismo se reconoce como bici', () => {

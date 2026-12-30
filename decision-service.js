@@ -57,10 +57,13 @@ async function previewForAthlete(deps, args = {}) {
   if (args._decisionOnly) return { decision };
   const check = DE.sportingCheck({ workouts, decision, reservations: signals.reservations, signals, structuralOk: base ? base.verification.ok : (args.structuralOk ?? null), plannedRunMinutes: planned, referenceRunMinutes: signals.history.recent_run_minutes ?? signals.history.avg_run_minutes, explicitPlan: args.explicitPlan === true ? true : (base ? true : null), fromDate: args.fromDate || null });
   decision.verifier = { structural: check.structural, sporting: check.sporting, reasons: check.reasons.map(r => r.code) };
+  const mode = deps.mode || DE.mode();
   return {
-    mode: deps.mode || DE.mode(),
+    mode,
     decision,
-    plan_check: { ...check, planned_minutes_by_discipline: workouts.length ? minutesByDiscipline(workouts) : null },
+    // Veredicto deportivo (lo que diría el verificador) frente a aplicación real: solo en modo «on» un bloqueo impide guardar.
+    plan_check: { ...check, enforcement: mode === 'on' ? 'enforced' : mode === 'off' ? 'off' : 'shadow_only', planned_minutes_by_discipline: workouts.length ? minutesByDiscipline(workouts) : null },
+    restrictions: { status: restrictionsStatus, active: structured.length, confirmed_none: rstatus.confirmedNone, confirmed_none_at: rstatus.confirmedNoneAt || null, confirmed_none_expires: rstatus.confirmedNoneExpires || null, recently_released: signals.recently_released },
     engine_plan: base ? { week: base.week, advice: base.advice, verification: base.verification, workouts: base.workouts.length } : { generated: false, reason: baseError || (args.workouts ? 'Se comprueba el plan enviado.' : 'Sin temporada guiada: no hay plan del motor.') },
     context_ref: { schema_version: ctx.meta.schema_version, review: ctx.meta.review, target: ctx.meta.target, review_closure: ctx.meta.review_closure },
     note: 'Modo sombra: solo lectura. Ni guarda, ni publica, ni sincroniza; las propuestas pendientes no cambian.',

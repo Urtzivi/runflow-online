@@ -100,3 +100,19 @@ Los umbrales marcados con (C) son criterios deportivos provisionales: los decide
 | 7 | Objetivo de ciclismo no detectado | Modalidad `bike` desde el objetivo (cicl, bici, bike, btt, gravel, gran fondo). Sigue sin plan de bici (P1). |
 | 8 | Referencia de vuelta hundida por semanas a cero | `history.recent_run_minutes`: mayor entre la semana revisada y la media de semanas con carrera; en la vuelta, lo corrido la semana revisada (o media activa × 0,5 (C) si no corrió). |
 | — | Una tirada larga de prioridad A contaba como «intensa» | Prioridad A/B solo es intensidad si el título no es de rodaje/tirada. |
+
+## Borrador P0 · criterios provisionales de Urtzi (ruleset `2026-12-30.p0-sim2`)
+
+Umbrales en `decision-rules.js` (un solo sitio, congelados y versionados; cada decisión lleva `ruleset_version` y `rules`).
+Prueba independiente de límites: `scripts/test-runflow-p0-limites.cjs` (sin cambios; 3/13 → 13/13).
+Criterios: `scripts/test-v11-p0-criterios.cjs` (motor) y `scripts/test-v11-p0-criterios-e2e.cjs` (ruta del entrenador, previewForAthlete, propuesta → /check → aprobar).
+
+1. **Cumplimiento**: además del 80 % de obligatorias, minutos realizados ≥ 80 % y ninguna sesión clave (A/B, no fuerza) saltada. Si lo que falta es confirmar sesiones sin registro → `ADHERENCE_UNCONFIRMED` (pregunta, sin progresión), no `LOW_ADHERENCE`.
+2. **Dolor**: ≥ 3/10 → sin intensidad, `NO_PROGRESSION` estricto y fuerza exigente adaptada (la clase se conserva). 1–2/10 → caso dudoso: sin progresión automática (aviso), sin bloquear intensidad.
+3. **Volumen sin progresión**: el verificador calcula la exposición de carrera que el plan permite (obligatorias + opcionales). «Mantener» normal: margen ×1,1. Límite estricto (transición, vuelta, dolor ≥ 3, restricción, reevaluar): sin margen. `plan_check.enforcement` distingue `shadow_only` / `enforced` / `off`.
+4. **Clases dirigidas**: día, hora (si consta) y duración exactos, también con participación adaptada y en descarga/competición; `RESERVATION_MADE_OPTIONAL`, `RESERVATION_DUPLICATED`. El programa de fútbol mantiene su tolerancia de ±10 min.
+5. **Recuperación**: solo se valora con ≥ 4 mediciones en 7 días y ≥ 14 en la base de 28. Estados: `insufficient_data` / `good` / `mixed` / `poor`. Sin datos no hay visto bueno para progresar, pero tampoco señal de mala recuperación.
+6. **Vuelta**: ventana 14 días (21 si la restricción/interrupción duró ≥ 28 días o nivel inicial); referencia = lo corrido la semana revisada, o media activa × 0,5 (× 0,7 si mantuvo actividad alternativa). `return_guidance` en la razón; nunca progresión automática.
+7. **Zonas**: a los 28 días `ZONES_REVIEW_DUE` (informativo). Solo se pide confirmar (y no se usan ritmos exactos) si no hay evidencia reciente coherente, si el umbral estimado difiere > 5 % o si las fuentes no coinciden. Sin caducidad automática.
+8. **«Sin restricciones»** en la web del entrenador (ficha › Salud y objetivos): fecha, autor, nota, caducidad (84 días), anulación por restricción nueva, historial. `public/js/coach-restrictions-status.js`.
+9. **Umbrales** centralizados; la tirada larga suave sigue sin contar como sesión intensa.
