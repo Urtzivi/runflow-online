@@ -460,7 +460,8 @@
       const taken = await takenWeeks(plan.structure).catch(() => []);
       if (taken.length) throw new Error(takenText(taken));
       // v1.1: el Decision Engine revisa la propuesta justo antes de crear la temporada.
-      const check = await apiCall(`/api/coach/assistant-proposals/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' });
+      // Si la comprobación falla, se sigue como antes: en modo «on» el servidor revalida al marcarla aprobada.
+      const check = await apiCall(`/api/coach/assistant-proposals/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' }).catch(() => null);
       let review = {};
       if (check && !check.allowed) {
         const list = (check.blocks || []).map(b => `• ${b.text}`).join('\n');

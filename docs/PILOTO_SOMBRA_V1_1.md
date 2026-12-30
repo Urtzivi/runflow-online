@@ -19,7 +19,9 @@ Tras el despliegue, comprobar que está activo (ver § 3).
   `weekly_read` creadas antes guardan su lista de herramientas y no ven `get_decision_preview`.
 - Pausar o adaptar las automatizaciones que generan propuestas (p. ej. «RunFlow · Planificador semanal (domingo)»).
   Con `RUNFLOW_ASSISTANT_WRITES=off` sus escrituras fallarían con 403 de todos modos; pausarlas evita ruido.
-- La web del entrenador (guardar, publicar, aprobar) funciona igual: en `shadow` no se calcula nada en esas rutas.
+- La web del entrenador funciona igual: en `shadow` guardar y publicar no calculan nada. Al aprobar una propuesta del
+  asistente, la semana la guarda ahora el servidor (misma función `saveWeek` que antes usaba el navegador) y antes se
+  consulta `/check`; si esa consulta falla, la aprobación sigue como antes.
 
 ## 3. Pruebas de no escritura (tras desplegar)
 
@@ -33,12 +35,21 @@ Con la credencial de lectura y con la credencial normal del asistente:
 
 Las mismas comprobaciones están automatizadas con datos sintéticos en `scripts/test-v11-p0-review-e2e.cjs`.
 
-## 4. Simulación de los seis perfiles
+## 4. Simulación de los seis perfiles (sistema anterior frente a v1.1)
 
-`scripts/shadow-compare.cjs` llama solo a `get_decision_preview` y produce un informe anonimizado (P1..P6, sin nombres
-ni ids) que separa hechos, antecedentes, inferencias, datos ausentes y discrepancias. El informe se revisa con el
-entrenador **fuera de GitHub** (o, si se sube, solo la versión anonimizada). No se guardan propuestas ni se modifican
-calendarios, cargas, restricciones o aprobaciones.
+`scripts/shadow-compare.cjs` solo llama a herramientas de lectura (lo comprueba el propio script) y guarda los datos
+crudos en una carpeta privada **fuera del repositorio**.
+
+1. **Antes de fusionar** (servidor con el código anterior): `antes` → `get_planning_context` + `get_week_plan_base`
+   (vista previa: no guarda nada). Es la decisión del sistema anterior.
+2. Fusionar y esperar el despliegue; repetir las pruebas de § 3.
+3. **Justo después**: `despues` con la credencial nueva de solo lectura → `get_decision_preview`.
+4. `comparar` (sin red) → informe anonimizado P1..P6: decisión anterior frente a v1.1, semáforo, verificador, motivos,
+   hechos, antecedentes, inferencias, datos ausentes, discrepancias y si la decisión cambia.
+
+Entre 1 y 3 pasan unos minutos: si en ese tiempo entra una actividad nueva se verá en la fecha de captura.
+El informe se revisa con el entrenador fuera de GitHub. Ninguna fase guarda propuestas ni modifica calendarios,
+cargas, restricciones o aprobaciones. Lo único que se escribe es el registro de auditoría de lecturas.
 
 ## 5. Rollback
 
