@@ -99,7 +99,8 @@ function plannedCost(w) {
   const rpe = P.expectedRpe(w);
   // Intensidad desde los bloques efectivos: un metadato de «caminar y correr» no esconde unas series Z5.
   const walkRun = F.isWalkRun(w);
-  const hard = hardBlock || F.blockExposure(w).hard || (!walkRun && (/fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || (['A', 'B'].includes(w.priority) && !EASY_TITLE.test(t) && P.isHardWorkout({ ...w, optional: false }))));
+  // Todos los componentes (calentamiento, recuperaciones, RPE objetivo, RPE del texto…), no solo el bloque principal.
+  const hard = hardBlock || F.blockExposure(w).hard || F.intensityProfile(w).hard || (!walkRun && (/fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || (['A', 'B'].includes(w.priority) && !EASY_TITLE.test(t) && P.isHardWorkout({ ...w, optional: false }))));
   return { kind, hard: Boolean(hard), optional: fields.optional, ...(walkRun ? { walk_run: true } : {}) };
 }
 const IMPACT = ['run', 'trail', 'football'];
@@ -383,9 +384,11 @@ function decide(signals, rules = DEFAULT_RULES) {
 
   // Exposición de carrera que no se puede determinar (p. ej. actividad sin vincular en semanas de caminar y correr):
   // se dice y no se progresa automáticamente.
-  const unknownExposure = num((s.history || {}).exposure_unknown_units) || 0;
-  if (unknownExposure > 0) {
-    reason('EXPOSURE_UNCERTAIN', 'warn', `${unknownExposure} actividad(es) de carrera sin minutos corriendo determinables (no se sabe cuánto fue andando): la referencia no las cuenta y no se progresa automáticamente.`);
+  const hx = s.history || {};
+  const unknownExposure = num(hx.exposure_unknown_units) || 0, unknownMin = num(hx.exposure_unknown_minutes) || 0, lowConf = num(hx.exposure_low_confidence_units) || 0;
+  if (unknownExposure > 0 || unknownMin > 0 || lowConf > 0) {
+    const parts = [unknownExposure && `${unknownExposure} actividad(es) sin minutos corriendo determinables`, unknownMin && `${unknownMin} min sin saber si fueron corriendo o andando`, lowConf && `${lowConf} estimación(es) poco respaldada(s)`].filter(Boolean);
+    reason('EXPOSURE_UNCERTAIN', 'warn', `Exposición de carrera incierta: ${parts.join('; ')}${(hx.exposure_reasons || []).length ? ` (${hx.exposure_reasons.join('; ')})` : ''}. La referencia solo cuenta lo respaldado y no se progresa automáticamente.`, { exposure: { unknown_units: unknownExposure, unknown_minutes: unknownMin, low_confidence_units: lowConf } });
     ask('¿Esas salidas fueron de caminar y correr o de carrera continua? ¿Cuántos minutos corrió?');
     constrain('NO_PROGRESSION', 'warn', ['run', 'trail'], 'Exposición de carrera incierta: aclarar antes de subir.');
   }
@@ -640,6 +643,28 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     }
     if (exposure > limit) add('VOLUME_ABOVE_TOLERANCE', 'block', `El plan permite ${exposure} min de carrera (incluidos opcionales) frente a ${referenceRunMinutes} min tolerados recientes; límite ${limit} min (${strict ? 'límite estricto, sin margen' : protocolStep !== null ? `siguiente paso del protocolo de caminar y correr` : `mantener, margen ×${margin}`}) con la progresión bloqueada.`, { exposure, reference: referenceRunMinutes, limit, strict });
   }
+  // Protocolo de caminar y correr completo (sesiones, separación también entre semanas, tramos, recuperaciones,
+  // minutos por sesión y por semana, intensidad, disponibilidad): la misma definición que el generador.
+  {
+    const runSessions = list.filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w)));
+    const novice = NOVICE.test(norm(((sg.athlete || {}).experience) || ''));
+    const anyWalkRun = runSessions.some(w => F.isWalkRun(w) || metaOf(w).walk_run);
+    if (runSessions.length && (debut || (novice && anyWalkRun))) {
+      let stepIdx = 0;
+      // Paso permitido: el completado con evidencia suficiente + 1 (un paso por semana, como el generador); con orden de
+      // no progresar, el mismo paso. Sin paso completado identificable, por minutos de referencia.
+      const done = ((sg.history || {}).walk_run_steps_completed || []);
+      if (!debut && done.length) stepIdx = Math.min(Math.max(...done) + (c('NO_PROGRESSION') ? 0 : 1), P.WALK_RUN_STEPS.length - 1);
+      else if (!debut && referenceRunMinutes !== null && referenceRunMinutes !== undefined) {
+        const weekly = P.WALK_RUN_STEPS.map(x => x.run_minutes * P.WALK_RUN_DAYS);
+        const lim = c('NO_PROGRESSION') ? referenceRunMinutes : (weekly.find(m => m > referenceRunMinutes) ?? referenceRunMinutes);
+        stepIdx = P.walkRunStepForWeekly(lim);
+      }
+      const availability = (sg.availability || []).length ? avail : null;
+      P.walkRunProtocolCheck(runSessions, { step: stepIdx, previousRunDate: sg.last_run_date || null, availability, measure: { exposure: F.runExposureOf, structure: F.runStructure, hard: w => plannedCost(w).hard } })
+        .forEach(x => add(x.code, 'block', x.text, { protocol_step: stepIdx, ...(x.date ? { workout: { date: x.date } } : {}) }));
+    }
+  }
   const status = reasons.some(r => r.severity === 'block') ? 'block' : reasons.some(r => r.severity === 'warn') ? 'warn' : 'pass';
   return { structural: structuralOk === null ? 'not_run' : structuralOk ? 'pass' : 'fail', sporting: status, reasons, actions, ruleset_version: RULESET_VERSION };
 }
@@ -748,7 +773,12 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     for (const k of ['run', 'trail', 'bike', 'football', 'strength', 'walk']) byDisc[k] = Math.round(hist.reduce((t, w) => t + (num((w.by_discipline_minutes || {})[k]) || 0), 0) / hist.length);
   }
   const reviewExec = ((review.summary || {}).executed) || {};
-  const exposureUnknown = hist.reduce((t, w) => t + (num(w.running_exposure_unknown_units) || 0), 0) + (num(reviewExec.running_exposure_unknown_units) || 0);
+  // Incertidumbre de la exposición: semana revisada y la anterior (las que forman la referencia reciente).
+  const recentWeeks = [reviewExec, hist[hist.length - 1] || {}];
+  const exposureUnknown = recentWeeks.reduce((t, w) => t + (num(w.running_exposure_unknown_units) || 0), 0);
+  const exposureUnknownMinutes = recentWeeks.reduce((t, w) => t + (num(w.running_unknown_minutes) || 0), 0);
+  const exposureLowConfidence = recentWeeks.reduce((t, w) => t + (num(w.running_exposure_low_confidence_units) || 0), 0);
+  const exposureReasons = [...new Set(recentWeeks.flatMap(w => w.running_exposure_reasons || []))].slice(0, 6);
   const walkInRunning = hist.reduce((t, w) => t + (num(w.running_walk_minutes) || 0), 0) + (num(reviewExec.running_walk_minutes) || 0);
   const loadOf = s => { const list = units.filter(u => (s.unit_ids || []).includes(u.unit_id) && num(u.load_observed) !== null); return list.length ? list.reduce((t, u) => t + num(u.load_observed), 0) : null; };
   const sessions = (review.sessions || []).filter(x => x.feedback && x.feedback.rpe !== null && x.feedback.rpe !== undefined).map(x => ({ ref: x.workout_id, date: x.date, discipline: x.discipline, label: x.title, minutes: x.executed_minutes, planned_minutes: x.planned && x.planned.minutes, rpe: x.feedback.rpe, rpe_expected_max: x.planned && x.planned.rpe_expected_max, pain: x.feedback.pain, load_planned: x.planned && x.planned.load, load_actual: loadOf(x) }));
@@ -796,7 +826,9 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     football: { program_detected: programDetected, confirmed_units: footballUnits, scheduled, match_confirmed: scheduled.some(x => x.kind === 'match') ? true : null },
     history: { recent_run_minutes: recentRunReference(hist, review, extra), avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length,
       // Minutos de carrera = minutos CORRIENDO; lo andado dentro de caminar y correr va aparte.
-      run_minutes_basis: 'minutos corriendo efectivos (bloques del plan vinculado); sin andar', walk_minutes_in_running: Math.round(walkInRunning), exposure_unknown_units: exposureUnknown },
+      run_minutes_basis: 'minutos corriendo efectivos (bloques del plan vinculado); sin andar', walk_minutes_in_running: Math.round(walkInRunning), exposure_unknown_units: exposureUnknown,
+      exposure_unknown_minutes: Math.round(exposureUnknownMinutes), exposure_low_confidence_units: exposureLowConfidence, exposure_reasons: exposureReasons,
+      run_minutes_by_quality: reviewExec.running_minutes_by_quality || null, walk_run_steps_completed: reviewExec.walk_run_steps_completed || [] },
     intensity_sources: hrDomains.length ? [{ method: 'minutos por zonas de pulso (Z1-Z2 / Z3 / Z4+)', values: hrDomains[hrDomains.length - 1].intensity_min, source: 'Intervals (pulso)' }] : [],
     zones,
     recovery: extra.recovery || recoveryStatus(c.recovery),

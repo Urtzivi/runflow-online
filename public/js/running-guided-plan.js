@@ -509,6 +509,7 @@
   const WALK_RUN_STEPS = [[6, 1, 2], [8, 1, 1.5], [6, 2, 2], [5, 3, 2], [4, 4, 2], [4, 5, 2], [3, 7, 2], [3, 8, 1.5], [2, 12, 2], [2, 15, 1], [1, 25, 0], [1, 30, 0]]
     .map(([reps, run, walk], step) => ({ step, reps, run, walk, run_minutes: reps * run }));
   const WALK_RUN_DAYS = 3;          // sesiones por semana, con al menos un día de descanso entre ellas
+  const WALK_RUN_MIN_GAP_DAYS = 2;  // días entre dos sesiones (2 = nunca dos días seguidos, también de domingo a lunes)
   const WALK_RUN_MAX_BASE = 90;     // min/semana de carrera por debajo de los cuales un nivel inicial empieza caminando y corriendo
   const walkRunStartStep = historyMinutes => {
     const perSession = (Number(historyMinutes) || 0) / WALK_RUN_DAYS;
@@ -526,6 +527,58 @@
     let step = start + built;
     if (['deload', 'recovery'].includes(week.type)) step = Math.max(start, step - 1);
     return step < WALK_RUN_STEPS.length - 1 ? step : null; // al llegar a 30' seguidos, plan normal
+  }
+  // Verificación del protocolo de caminar y correr (la MISMA definición que usa el generador: WALK_RUN_STEPS,
+  // WALK_RUN_DAYS y WALK_RUN_MIN_GAP_DAYS). `measure` mide las sesiones por sus bloques (workout-facts en el servidor).
+  // step = paso máximo permitido esta semana. Devuelve [{ code, text, date? }].
+  function walkRunProtocolCheck(sessions, { step = 0, previousRunDate = null, measure, availability = null } = {}) {
+    const out = [];
+    const sAllowed = WALK_RUN_STEPS[Math.max(0, Math.min(step, WALK_RUN_STEPS.length - 1))];
+    const add = (code, text, date = null) => out.push({ code, text, ...(date ? { date } : {}) });
+    const list = (sessions || []).filter(Boolean).slice().sort((a, b) => String(a.workout_date).localeCompare(String(b.workout_date)));
+    if (list.length > WALK_RUN_DAYS) add('WALK_RUN_PROTOCOL_SESSIONS', `${list.length} sesiones de carrera (incluidas opcionales); el protocolo permite ${WALK_RUN_DAYS} por semana.`);
+    const dates = list.map(w => String(w.workout_date || '')).filter(Boolean);
+    const gap = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
+    dates.forEach((d, i) => { if (i && gap(dates[i - 1], d) < WALK_RUN_MIN_GAP_DAYS) add('WALK_RUN_PROTOCOL_CONSECUTIVE', `${dates[i - 1]} y ${d}: dos días seguidos de carrera; el protocolo deja al menos un día entre sesiones.`, d); });
+    if (previousRunDate && dates.length && gap(previousRunDate, dates[0]) > 0 && gap(previousRunDate, dates[0]) < WALK_RUN_MIN_GAP_DAYS) add('WALK_RUN_PROTOCOL_CONSECUTIVE', `${previousRunDate} (semana anterior) y ${dates[0]}: días seguidos entre semanas.`, dates[0]);
+    let weekRun = 0;
+    list.forEach(w => {
+      const d = w.workout_date || null, name = `«${w.title || 'Sesión'}»`;
+      const e = measure.exposure(w), st = measure.structure(w);
+      // Una sesión de un paso anterior o igual al permitido se comprueba con SU paso; si no es un paso, con el permitido.
+      const own = walkRunStepOf(w);
+      if (own !== null && own > step) add('WALK_RUN_PROTOCOL_STEP', `${d} ${name}: paso ${own + 1} del protocolo; esta semana, como mucho el paso ${step + 1}.`, d);
+      const s = own !== null && own <= step ? WALK_RUN_STEPS[own] : sAllowed;
+      weekRun += e.run || 0;
+      if (availability) { const a = availability.get(d); if (!a || a.status === 'unavailable' || a.status === 'rest') add('WALK_RUN_PROTOCOL_AVAILABILITY', `${d} ${name}: día sin disponibilidad.`, d); }
+      if (!st.known) { add('WALK_RUN_PROTOCOL_UNMEASURABLE', `${d} ${name}: bloques que no se pueden medir; no se puede comprobar el protocolo.`, d); return; }
+      if (st.longest_run_segment > s.run + 0.01) add('WALK_RUN_PROTOCOL_SEGMENT', `${d} ${name}: ${st.longest_run_segment} min seguidos corriendo; en este paso, como mucho ${s.run} min por tramo.`, d);
+      if (s.walk > 0) {
+        const reps = Math.max(1, Math.round((e.run || 0) / Math.max(s.run, 0.01)));
+        if (st.walk_recoveries < Math.min(reps, s.reps) - 1) add('WALK_RUN_PROTOCOL_RECOVERY', `${d} ${name}: ${st.walk_recoveries} recuperaciones andando entre tramos; hacen falta ${Math.min(reps, s.reps) - 1}.`, d);
+        if (st.min_walk_recovery !== null && st.min_walk_recovery < s.walk - 0.01) add('WALK_RUN_PROTOCOL_RECOVERY', `${d} ${name}: recuperación andando de ${st.min_walk_recovery} min; en este paso, al menos ${s.walk} min.`, d);
+      }
+      if ((e.run || 0) > s.run_minutes + 0.01) add('WALK_RUN_PROTOCOL_SESSION_MINUTES', `${d} ${name}: ${e.run} min corriendo; en este paso, como mucho ${s.run_minutes} por sesión.`, d);
+      if (measure.hard(w)) add('WALK_RUN_PROTOCOL_INTENSITY', `${d} ${name}: intensidad dentro del protocolo de caminar y correr.`, d);
+    });
+    if (weekRun > sAllowed.run_minutes * WALK_RUN_DAYS + 0.01) add('WALK_RUN_PROTOCOL_WEEK_MINUTES', `${Math.round(weekRun * 10) / 10} min corriendo en la semana; en este paso, como mucho ${sAllowed.run_minutes * WALK_RUN_DAYS}.`);
+    return out;
+  }
+  // Paso del protocolo al que corresponde una sesión, por su estructura (no por la marca): tramo corriendo y
+  // recuperación andando del bloque principal. null si no es un paso del protocolo.
+  function walkRunStepOf(w) {
+    const blocks = (w && Array.isArray(w.blocks) ? w.blocks : []).filter(b => b && b.type !== 'runflow_meta');
+    const c = blocks.find(b => b.type === 'central' && (b.recovery_kind === 'walk' || /andar|caminar/i.test(String(b.recovery_target || ''))));
+    if (c) { const run = Number(c.work_value), walk = Number(c.recovery_value); const j = WALK_RUN_STEPS.findIndex(x => x.run === run && x.walk === walk && Number(c.repetitions) <= x.reps); return j >= 0 ? j : null; }
+    const st = blocks.find(b => b.type === 'steady');
+    if (st && blocks.filter(b => ['warmup', 'cooldown'].includes(b.type)).every(b => b.kind === 'walk')) { const j = WALK_RUN_STEPS.findIndex(x => x.walk === 0 && x.run === Number(st.duration_min)); return j >= 0 ? j : null; }
+    return null;
+  }
+  // Paso permitido para un límite semanal de minutos corriendo (el más alto que cabe).
+  function walkRunStepForWeekly(limitMinutes) {
+    let idx = 0;
+    WALK_RUN_STEPS.forEach((x, i) => { if (x.run_minutes * WALK_RUN_DAYS <= limitMinutes + 0.01) idx = i; });
+    return idx;
   }
   function walkRunSession(stepIndex, date, maxMinutes) {
     const base = WALK_RUN_STEPS[stepIndex];
@@ -734,7 +787,8 @@
       const chosenDays = [];
       for (const day of daysUsable.slice().sort((a, b) => a.day - b.day)) {
         if (chosenDays.length >= WALK_RUN_DAYS) break;
-        if (chosenDays.some(other => Math.abs(other.day - day.day) < 2)) continue;
+        // Semana circular: domingo y lunes también son días seguidos (transición entre semanas).
+        if (chosenDays.some(other => { const d = Math.abs(other.day - day.day); return Math.min(d, 7 - d) < WALK_RUN_MIN_GAP_DAYS; })) continue;
         chosenDays.push(day);
       }
       chosenDays.forEach(day => sessions.push(walkRunSession(walkRun, dateOf(day.day), Number(day.minutes) || null)));
@@ -1569,13 +1623,13 @@
   }
 
   return {
-    courseOf, courseText, WALK_RUN_STEPS, WALK_RUN_DAYS, WALK_RUN_MAX_BASE, walkRunStartStep, walkRunStep, walkRunSession,
+    courseOf, courseText, WALK_RUN_STEPS, WALK_RUN_DAYS, WALK_RUN_MIN_GAP_DAYS, WALK_RUN_MAX_BASE, walkRunStartStep, walkRunStep, walkRunSession, walkRunProtocolCheck, walkRunStepForWeekly, walkRunStepOf,
     applySeasonAdjustments, verifySeason, verifyWeek, isHardWorkout, AGENT_MAX_CHANGE,
     historyFromActivities, weekAdvice, adjustWeek, adjustNote, readAdjust, expectedRpe, ADJUST, ADJUST_PREFIX,
     DAYS, DAYS_SHORT, PHASES, RACES, LEVELS, WEEK_TYPES, REASONS, MARKER, STRENGTH, EQUIPMENT, STRENGTH_RULES, ACTIVITIES,
     strengthPlanFor, equipmentOk, dayTypes, canDo, runsOn, strengthOnly, dayText,
     addDays, mondayOf, nextMonday, dayIndex, formatDate, rpeExplain, parseMain, parseTime,
-    distribute, buildStructure, replan, buildWeekSessions, libRow,
+    distribute, buildStructure, replan, buildWeekSessions, libRow, sessionFromRow,
     seasonPayload, goalPayloads, macroPayload, mesoPayload, microPayload, compactAnswers, readAnswers,
     daysFromProfile, phaseOfMeso, phaseOfMicro, structureFromPlan,
     INCIDENT_KINDS, STATES, ALTERNATIVES, INJURY_ZONES, RETURN_STEPS, PAIN_RULE, ADAPTED_PREFIX, PHASE_PREFIX,

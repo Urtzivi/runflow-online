@@ -377,7 +377,7 @@ function reconcile({ dates, workouts, activities, logs, today, tz, reviewOpen })
       if (log) acts.forEach(u => { if (!u.feedback) u.feedback = feedbackOf(log); });
     } else if (log && ['completed', 'partial'].includes(log.status)) {
       status = log.status; source = 'registro_manual';
-      manualUnits.push({ unit_id: `log:${log.id}`, kind: 'manual', log_id: String(log.id), date: w.workout_date, date_source: 'sesion_prevista', discipline: disc, name: text(w.title, 80), minutes: num(log.actual_duration_min), km: null, elevation_gain_m: null, elevation_loss_m: null, load_observed: null, link: { workout_id: id, method: 'explicit', confidence: 'high', evidence: ['registro manual de la sesión'] }, feedback: feedbackOf(log) });
+      manualUnits.push({ unit_id: `log:${log.id}`, kind: 'manual', log_id: String(log.id), date: w.workout_date, date_source: 'sesion_prevista', discipline: disc, name: text(w.title, 80), minutes: num(log.actual_duration_min), confirmed_run_minutes: num(log.actual_run_min ?? log.run_minutes), km: null, elevation_gain_m: null, elevation_loss_m: null, load_observed: null, link: { workout_id: id, method: 'explicit', confidence: 'high', evidence: ['registro manual de la sesión'] }, feedback: feedbackOf(log) });
     } else if (log && log.status === 'skipped') { status = 'skipped_confirmed'; source = 'registro_manual'; }
     else if (ambiguous.some(a => a.workout_ids.includes(id))) status = 'ambiguous';
     else if (w.workout_date > today || (w.workout_date === today && reviewOpen)) status = 'pending';
@@ -402,22 +402,17 @@ function reconcile({ dates, workouts, activities, logs, today, tz, reviewOpen })
   }).filter(u => inRange.has(u.date));
   const looseManual = L.manualExtra.filter(l => inRange.has(l._date)).map(l => ({ unit_id: `log:${l.id}`, kind: 'manual', log_id: String(l.id), date: l._date, date_source: 'fecha_de_envio', discipline: 'unknown', name: 'Registro manual sin sesión', minutes: num(l.actual_duration_min), km: null, elevation_gain_m: null, elevation_loss_m: null, load_observed: null, link: null, feedback: feedbackOf(l) }));
   const allUnits = [...units, ...manualUnits, ...footballUnits, ...looseManual].sort((a, b) => a.date.localeCompare(b.date));
-  // Exposición efectiva de carrera: minutos corriendo, andando y duración total por unidad.
-  // Vinculada a una sesión de caminar y correr → proporción de sus bloques. Sin vínculo en una semana de caminar y
-  // correr → desconocida (no se toma la duración total como carrera ni se usa para progresar).
+  // Exposición ejecutada con su calidad (measured / confirmed / estimated / unknown), fuente, confianza y motivo.
+  // Una actividad vinculada no implica que se hicieran los bloques previstos: no se extrapola ni se rellenan huecos.
   const walkRunWeek = workouts.some(w => { const e = F.runExposureOf(w); return e.source === 'blocks' && e.walk > 0; });
   for (const u of allUnits) {
-    if (family(u.discipline) !== 'running' || u.minutes === null || u.minutes === undefined) continue;
     const plan = u.link && u.link.workout_id ? wById.get(String(u.link.workout_id)) : null;
-    const pe = plan ? F.runExposureOf(plan) : null;
-    if (pe && pe.walk > 0 && pe.total > 0) { u.run_minutes = r1(u.minutes * pe.run / pe.total); u.walk_minutes = r1(u.minutes - u.run_minutes); u.exposure_source = 'estructura_del_plan'; }
-    else if (plan && pe.source === 'planned_blocks_unmeasurable' && F.metaOf(plan).walk_run) { u.run_minutes = null; u.walk_minutes = null; u.exposure_source = 'desconocida'; }
-    else if (!plan && walkRunWeek) { u.run_minutes = null; u.walk_minutes = null; u.exposure_source = 'desconocida'; }
-    else { u.run_minutes = u.minutes; u.walk_minutes = 0; u.exposure_source = 'actividad'; }
+    u.exposure = F.executedExposure(u, plan, { walkRunWeek });
+    if (family(u.discipline) === 'running') { u.run_minutes = u.exposure.run_minutes; u.walk_minutes = u.exposure.walk_minutes; u.exposure_source = u.exposure.quality; }
   }
   const extras = allUnits.filter(u => !u.link || (u.link.method !== 'ambiguous' && !u.link.workout_id));
   const checkins = L.checkins.filter(c => inRange.has(c.date));
-  return { sessions, units: allUnits, extras, ambiguous, checkins, internal_logs_ignored: L.ignored, sessionLogs: L.session };
+  return { sessions, units: allUnits, extras, ambiguous, checkins, internal_logs_ignored: L.ignored, sessionLogs: L.session, sessions_raw: wById };
 }
 
 const isKey = x => ['A', 'B'].includes(x.priority) && x.discipline !== 'strength';
@@ -472,9 +467,15 @@ function summarise(rec, { today, endDate, reviewOpen }) {
       ambiguous_units: doubtful.length, minutes_ambiguous: sum(known(doubtful), 'minutes'),
       // running_minutes = minutos CORRIENDO efectivos; la duración total de las unidades de carrera va aparte.
       running_minutes: sum(runningUnits.filter(u => u.run_minutes !== null && u.run_minutes !== undefined), 'run_minutes'),
+      running_minutes_by_quality: ['measured', 'confirmed', 'estimated'].reduce((o, q) => ({ ...o, [q]: sum(runningUnits.filter(u => u.exposure && u.exposure.quality === q), 'run_minutes') }), {}),
       running_duration_minutes: sum(known(runningUnits), 'minutes'),
       running_walk_minutes: sum(runningUnits.filter(u => num(u.walk_minutes) !== null), 'walk_minutes'),
-      running_exposure_unknown_units: runningUnits.filter(u => u.minutes !== null && (u.run_minutes === null)).length,
+      running_unknown_minutes: r1(runningUnits.reduce((t, u) => t + (num(u.exposure && u.exposure.unknown_minutes) || 0), 0)),
+      running_exposure_unknown_units: runningUnits.filter(u => u.exposure && u.exposure.quality === 'unknown').length,
+      running_exposure_low_confidence_units: runningUnits.filter(u => u.exposure && u.exposure.confidence === 'low').length,
+      running_exposure_reasons: [...new Set(runningUnits.map(u => u.exposure && u.exposure.reason).filter(Boolean))].slice(0, 6),
+      // Pasos de caminar y correr completados con evidencia suficiente (duración como la prevista o confirmada).
+      walk_run_steps_completed: runningUnits.filter(u => u.exposure && ((u.exposure.quality === 'estimated' && u.exposure.confidence === 'medium') || u.exposure.quality === 'confirmed') && u.link && u.link.workout_id).map(u => P.walkRunStepOf(rec.sessions_raw && rec.sessions_raw.get(String(u.link.workout_id)))).filter(x => x !== null && x !== undefined),
       running_km: r1(runningUnits.reduce((s, u) => s + (u.km || 0), 0)),
       checkins: rec.checkins.length,
       note: 'minutes_total no incluye los dudosos (minutes_ambiguous). Más minutos no es mejor cumplimiento.',
@@ -572,6 +573,7 @@ function historyWeeks({ starts, workouts, activities, logs, today, tz }) {
       adherence: s.adherence, minutes_total: s.executed.minutes_total, minutes_unknown_units: s.executed.minutes_unknown_units,
       units: s.executed.unique_units, running_minutes: s.executed.running_minutes, running_km: s.executed.running_km,
       running_duration_minutes: s.executed.running_duration_minutes, running_walk_minutes: s.executed.running_walk_minutes, running_exposure_unknown_units: s.executed.running_exposure_unknown_units,
+      running_unknown_minutes: s.executed.running_unknown_minutes, running_exposure_low_confidence_units: s.executed.running_exposure_low_confidence_units, running_minutes_by_quality: s.executed.running_minutes_by_quality, running_exposure_reasons: s.executed.running_exposure_reasons,
       elevation_gain_m: r0(certain.reduce((t, u) => t + (u.elevation_gain_m || 0), 0)),
       impact_days: new Set(certain.filter(u => IMPACT.has(u.discipline)).map(u => u.date)).size,
       strength_units: certain.filter(u => u.discipline === 'strength').length,
@@ -769,7 +771,7 @@ async function weeklyContext(deps, rawArgs) {
       calendar: reviewWeekRow ? { status: reviewWeekRow.status === 'published' ? 'published' : 'draft', title: text(reviewWeekRow.title, 120), week_type: reviewWeekRow.week_type || reviewWeekRow.microcycle_type || null } : { status: 'none' },
       summary: reviewSummary,
       sessions: rec.sessions,
-      executed_units: rec.units.map(u => ({ unit_id: u.unit_id, kind: u.kind, date: u.date, date_source: u.date_source, discipline: u.discipline, subtype: u.subtype, name: u.name, minutes: u.minutes, ...(u.exposure_source ? { run_minutes: u.run_minutes, walk_minutes: u.walk_minutes, exposure_source: u.exposure_source } : {}), moving_min: u.moving_min, elapsed_min: u.elapsed_min, km: u.km, elevation_gain_m: u.elevation_gain_m, elevation_loss_m: u.elevation_loss_m, avg_hr: u.avg_hr, load_observed: u.load_observed, power: u.power, link: u.link, feedback: u.feedback, detail_ref: u.kind === 'watch' ? { tool: 'get_session_analysis', athlete_id: athleteId, activity_id: u.external_id || u.activity_id } : u.link && u.link.workout_id ? { tool: 'get_session_analysis', athlete_id: athleteId, activity_id: u.link.workout_id } : null })),
+      executed_units: rec.units.map(u => ({ unit_id: u.unit_id, kind: u.kind, date: u.date, date_source: u.date_source, discipline: u.discipline, subtype: u.subtype, name: u.name, minutes: u.minutes, ...(u.exposure ? { run_minutes: u.run_minutes ?? null, walk_minutes: u.walk_minutes ?? null, exposure_source: u.exposure.source, exposure: u.exposure } : {}), moving_min: u.moving_min, elapsed_min: u.elapsed_min, km: u.km, elevation_gain_m: u.elevation_gain_m, elevation_loss_m: u.elevation_loss_m, avg_hr: u.avg_hr, load_observed: u.load_observed, power: u.power, link: u.link, feedback: u.feedback, detail_ref: u.kind === 'watch' ? { tool: 'get_session_analysis', athlete_id: athleteId, activity_id: u.external_id || u.activity_id } : u.link && u.link.workout_id ? { tool: 'get_session_analysis', athlete_id: athleteId, activity_id: u.link.workout_id } : null })),
       ambiguous: rec.ambiguous,
       guided_strength: reviewReservations.map(r => ({ date: r.date, status: r.status, matched_workout_id: r.matched_workout_id, attendance: r.attendance, conflicts: r.conflicts })),
       football_scheduled: reviewFootball ? reviewFootball.dias.flatMap(d => d.sesiones.filter(x => ['match', 'football_training'].includes(x.kind)).map(x => ({ date: d.fecha, kind: x.kind, scheduled_only: true }))) : [],

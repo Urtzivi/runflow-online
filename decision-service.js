@@ -66,6 +66,8 @@ async function previewForAthlete(deps, args = {}) {
     plan_check: { ...check, enforcement: mode === 'on' ? 'enforced' : mode === 'off' ? 'off' : 'shadow_only', planned_minutes_by_discipline: workouts.length ? minutesByDiscipline(workouts) : null },
     restrictions: { status: restrictionsStatus, active: structured.length, confirmed_none: rstatus.confirmedNone, confirmed_none_at: rstatus.confirmedNoneAt || null, confirmed_none_expires: rstatus.confirmedNoneExpires || null, recently_released: signals.recently_released },
     engine_plan: base ? { week: base.week, advice: base.advice, verification: base.verification, workouts: base.workouts.length } : { generated: false, reason: baseError || (args.workouts ? 'Se comprueba el plan enviado.' : 'Sin temporada guiada: no hay plan del motor.') },
+    // Referencia de carrera usada para decidir y calidad de la exposición en que se apoya (trazabilidad).
+    exposure_reference: { recent_run_minutes: signals.history.recent_run_minutes ?? null, run_minutes_by_quality: signals.history.run_minutes_by_quality || null, unknown_units: signals.history.exposure_unknown_units || 0, unknown_minutes: signals.history.exposure_unknown_minutes || 0, low_confidence_units: signals.history.exposure_low_confidence_units || 0, reasons: signals.history.exposure_reasons || [], review_executed: ((ctx.review || {}).summary || {}).executed || null },
     context_ref: { schema_version: ctx.meta.schema_version, review: ctx.meta.review, target: ctx.meta.target, review_closure: ctx.meta.review_closure },
     note: 'Modo sombra: solo lectura. Ni guarda, ni publica, ni sincroniza; las propuestas pendientes no cambian.',
   };

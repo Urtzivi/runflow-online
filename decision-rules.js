@@ -3,7 +3,7 @@
 // Los marcados (C) son criterios deportivos PROVISIONALES (borrador P0): los fija el entrenador tras la revisión deportiva.
 // Cambiar un valor = subir RULESET_VERSION (queda en cada decisión: ruleset_version y rules).
 
-const RULESET_VERSION = '2026-12-30.p0-sim4';
+const RULESET_VERSION = '2026-12-30.p0-sim5';
 
 const DEFAULT_RULES = Object.freeze({
   // Interrupción y estímulo
@@ -41,6 +41,8 @@ const DEFAULT_RULES = Object.freeze({
   return_reference_fallback: 0.5,   // sin carrera la semana pasada: referencia = media de semanas activas × esto
   return_reference_with_alternative: 0.7, // si mantuvo actividad alternativa (bici, andar, elíptica…)
   release_lookback_days: 35,        // restricciones resueltas que se leen para decidir la ventana
+  // Calidad de los datos (técnico, no deportivo): duración ejecutada que se considera «como la prevista»
+  exposure_match_tolerance: 0.1,
   // «Sin restricciones» (C)
   none_confirmed_valid_days: 84,
 });
