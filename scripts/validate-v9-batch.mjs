@@ -100,7 +100,9 @@ for(const marker of ['readAthleteSessionToken','cookies.rf_athlete','crypto.timi
 const assistantApi=fs.readFileSync(path.join(root,'assistant-api-hook.js'),'utf8');
 for(const marker of ['/api/assistant/athletes','daily-report','assistant-proposals','assistant-access','ALLOWED_SCOPES','crypto.timingSafeEqual','status:\'proposed\'','status:\'draft\'','path===\'/mcp\'','tools/list','tools/call','create_week_proposal','readOnlyHint'])if(!assistantApi.includes(marker))throw new Error(`Assistant API incompleta: ${marker}`);
 const coachAssistant=fs.readFileSync(path.join(root,'public/js/coach-assistant.js'),'utf8');
-for(const marker of ['Crear credencial','Aprobar y pasar a borrador',"status==='published'","status:'draft'",'Revocar'])if(!coachAssistant.includes(marker))throw new Error(`Control Assistant de Coach incompleto: ${marker}`);
+// v1.1: aprobar escribe en el servidor (/approve), que guarda como borrador y no sobrescribe semanas publicadas.
+if(!assistantApi.includes("data.kind==='week'&&published")||!assistantApi.includes("status:'draft'"))throw new Error('Aprobación de propuestas sin protección de semanas publicadas en el servidor');
+for(const marker of ['Crear credencial','Aprobar y pasar a borrador',"status==='published'",'/approve','Revocar'])if(!coachAssistant.includes(marker))throw new Error(`Control Assistant de Coach incompleto: ${marker}`);
 const coachLearning=fs.readFileSync(path.join(root,'public/js/coach-learning.js'),'utf8');
 for(const marker of ['manual','imported','runflow_generated','ai_accepted','ai_modified','learning-event'])if(!coachLearning.includes(marker))throw new Error(`Captura de decisiones incompleta: ${marker}`);
 const athleteLearning=fs.readFileSync(path.join(root,'public/js/athlete-learning.js'),'utf8');

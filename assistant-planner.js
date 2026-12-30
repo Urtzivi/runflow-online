@@ -73,9 +73,20 @@ async function guidedPlan(db, athleteId, today) {
   return { macro: { id: macro.id, season_id: macro.season_id, name: macro.name }, answers, structure: P.structureFromPlan(answers, shaped), published: new Set(weeks.filter(w => w.status === 'published').map(w => w.week_start)) };
 }
 // Lo mismo que /calendar, en pequeño: lo justo para weekAdvice (cumplimiento, RPE, dolor, carga).
+// v1.1 (RF-04): las sesiones de semanas en borrador no cuentan (no se le prescribieron) y una actividad sin vínculo
+// se reconoce solo si es inequívoca (única sesión y única actividad de esa familia ese día), igual que el contexto semanal.
+const family = sport => (/run|trail/i.test(String(sport || '')) ? 'running' : /strength|fuerza|weight|gym/i.test(String(sport || '')) ? 'strength' : String(sport || '').toLowerCase());
 function calendarWeeks(workouts, activities, logs) {
+  workouts = (workouts || []).filter(w => w._plan_state !== 'draft');
   const byWorkout = new Map();
   (activities || []).forEach(a => { if (a.workout_id) byWorkout.set(String(a.workout_id), [...(byWorkout.get(String(a.workout_id)) || []), a]); });
+  const groups = new Map();
+  const key = (date, sport) => `${String(date).slice(0, 10)}|${family(sport)}`;
+  workouts.filter(w => !byWorkout.has(String(w.id))).forEach(w => { const k = key(w.workout_date, w.is_strength ? 'strength' : w.sport); groups.set(k, { w: [...(groups.get(k)?.w || []), w], a: [] }); });
+  (activities || []).filter(a => !a.workout_id).forEach(a => { const k = key(a.activity_date, a.sport); if (groups.has(k)) groups.get(k).a.push(a); });
+  const inferred = new Set();
+  groups.forEach(g => { if (g.w.length === 1 && g.a.length === 1) { byWorkout.set(String(g.w[0].id), [g.a[0]]); inferred.add(g.a[0]); } });
+  activities = (activities || []).map(a => (inferred.has(a) ? { ...a, _inferred: true } : a));
   const logBy = new Map();
   [...(logs || [])].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).forEach(l => { if (l.workout_id && !logBy.has(String(l.workout_id))) logBy.set(String(l.workout_id), l); });
   const ids = new Set((workouts || []).map(w => String(w.id)));
@@ -86,17 +97,44 @@ function calendarWeeks(workouts, activities, logs) {
     else if (log && ['completed', 'partial', 'skipped'].includes(log.status)) status = log.status;
     return { ...w, execution_status: status, actual: { load: linked.length ? linked.reduce((s, a) => s + (Number(a.load) || 0), 0) : null }, manual_log: log ? { status: log.status, rpe: log.rpe, feeling: log.feeling || null, pain: log.pain, pain_area: log.pain_area || null } : null };
   });
-  return [{ workouts: decorated, unplanned_activities: (activities || []).filter(a => !a.workout_id || !ids.has(String(a.workout_id))) }];
+  return [{ workouts: decorated, unplanned_activities: (activities || []).filter(a => !a._inferred && (!a.workout_id || !ids.has(String(a.workout_id)))) }];
 }
 async function recentState(db, athleteId, today) {
   const from = P.addDays(today, -49);
   const [activities, recovery, workouts, logs] = await Promise.all([
     db('activities', `athlete_id=eq.${enc(athleteId)}&activity_date=gte.${from}&select=id,workout_id,activity_date,sport,duration_sec,distance_m,load&order=activity_date.asc`).catch(() => []),
     db('daily_metrics', `athlete_id=eq.${enc(athleteId)}&metric_date=gte.${P.addDays(today, -40)}&select=*&order=metric_date.asc`).catch(() => []),
-    db('workouts', `athlete_id=eq.${enc(athleteId)}&workout_date=gte.${P.addDays(today, -28)}&workout_date=lt.${today}&select=id,workout_date,title,sport,priority,summary,structured_description,planned_duration_min,planned_load&order=workout_date.asc`).catch(() => []),
-    db('manual_session_logs', `athlete_id=eq.${enc(athleteId)}&created_at=gte.${P.addDays(today, -28)}T00:00:00Z&select=workout_id,status,rpe,feeling,pain,pain_area,created_at`).catch(() => []),
+    db('workouts', `athlete_id=eq.${enc(athleteId)}&workout_date=gte.${from}&workout_date=lt.${today}&select=id,training_week_id,workout_date,title,sport,is_strength,priority,summary,structured_description,planned_duration_min,planned_load&order=workout_date.asc`).catch(() => []),
+    db('manual_session_logs', `athlete_id=eq.${enc(athleteId)}&created_at=gte.${from}T00:00:00Z&select=workout_id,status,rpe,feeling,pain,pain_area,actual_duration_min,created_at`).catch(() => []),
   ]);
-  return { activities, recovery, calendar: calendarWeeks(workouts, activities.filter(a => a.activity_date >= P.addDays(today, -28)), logs) };
+  const weekIds = [...new Set(workouts.map(w => w.training_week_id).filter(Boolean).map(String))];
+  const weekRows = weekIds.length ? await db('training_weeks', `athlete_id=eq.${enc(athleteId)}&id=in.(${weekIds.join(',')})&select=id,status`).catch(() => null) : [];
+  const state = new Map((weekRows || []).map(w => [String(w.id), w.status === 'published' ? 'published' : 'draft']));
+  // Si no se pudo leer el estado de las semanas, no se descarta nada (mejor el comportamiento anterior que perder sesiones).
+  const stamped = workouts.map(w => ({ ...w, _plan_state: weekRows === null || !w.training_week_id ? 'unknown' : (state.get(String(w.training_week_id)) || 'unknown') }));
+  const recent = stamped.filter(w => w.workout_date >= P.addDays(today, -28));
+  return { activities, recovery, workouts: stamped, logs, calendar: calendarWeeks(recent, activities.filter(a => a.activity_date >= P.addDays(today, -28)), logs) };
+}
+// v1.1 (RF-03/RF-04): carreras para el historial = reloj + registros manuales de sesiones de carrera sin actividad del reloj
+// (vinculada o del mismo día). Así el Planificador ve los mismos minutos confirmados que el contexto semanal, sin contar dos veces.
+function runHistoryInputs(recent) {
+  const acts = recent.activities || [];
+  const linked = new Set(acts.filter(a => a.workout_id).map(a => String(a.workout_id)));
+  const runDays = new Set(acts.filter(a => family(a.sport) === 'running').map(a => String(a.activity_date).slice(0, 10)));
+  const wById = new Map((recent.workouts || []).map(w => [String(w.id), w]));
+  const latest = new Map();
+  [...(recent.logs || [])].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).forEach(l => { if (l.workout_id && !latest.has(String(l.workout_id))) latest.set(String(l.workout_id), l); });
+  const manual = [];
+  latest.forEach((l, id) => {
+    const w = wById.get(id);
+    if (!w || w.is_strength || family(w.sport) !== 'running' || !['completed', 'partial'].includes(l.status)) return;
+    const date = String(w.workout_date).slice(0, 10);
+    if (linked.has(id) || runDays.has(date)) return;
+    const minutes = Number(l.actual_duration_min);
+    if (!(minutes > 0)) return;
+    manual.push({ activity_date: date, sport: 'Run', duration_sec: minutes * 60, _manual: true });
+  });
+  return { list: [...acts, ...manual], watch_runs: acts.filter(a => family(a.sport) === 'running').length, manual_runs: manual.length };
 }
 
 // ---------- Respuestas del plan (lo que el agente puede tocar) ----------
@@ -145,7 +183,8 @@ async function planningContext(db, athleteId, today) {
     db('seasons', `athlete_id=eq.${enc(athleteId)}&select=id,name,start_date,end_date,status&order=start_date.desc&limit=10`).catch(() => []),
     db('goals', `athlete_id=eq.${enc(athleteId)}&status=eq.active&select=name,goal_date,event_type,priority_code,distance_km,elevation_m,performance_target&order=goal_date.asc`).catch(() => []),
   ]);
-  const history = P.historyFromActivities(recent.activities, P.mondayOf(today));
+  const runs = runHistoryInputs(recent);
+  const history = { ...P.historyFromActivities(runs.list, P.mondayOf(today)), sources: { watch_runs: runs.watch_runs, manual_runs: runs.manual_runs, note: 'Reloj + registros manuales de sesiones de carrera sin actividad del reloj ese día (una sola vez).' } };
   const current = plan?.structure.weeks.find(w => w.start <= today && w.end >= today) || null;
   const advice = P.weekAdvice({ week: current, calendarWeeks: recent.calendar, recovery: recent.recovery, today });
   return {
@@ -162,14 +201,14 @@ async function planningContext(db, athleteId, today) {
       current_week: current ? { start: current.start, phase: current.phase, type: current.type, label: current.label, minutes: current.minutes } : null,
       weeks: plan.structure.weeks.map(w => ({ start: w.start, phase: w.phase, type: w.type, minutes: w.minutes, published: plan.published.has(w.start) })),
     } : null,
-    advice: { decision: advice.decision, label: advice.label, why: advice.why, reasons: advice.reasons, has_data: advice.has_data, suggest_incident: advice.suggest_incident },
+    advice: { decision: advice.decision, label: advice.label, why: advice.why, reasons: advice.reasons, has_data: advice.has_data, suggest_incident: advice.suggest_incident, data: { done: advice.data.done, planned: advice.data.planned, compliance: advice.data.compliance, window: { from: P.addDays(today, -14), to: P.addDays(today, -1) } }, method: 'Cumplimiento de las 2 últimas semanas (sin hoy): solo sesiones obligatorias publicadas; hecha = vinculada, inequívoca (única ese día) o confirmada a mano. Puede diferir del contexto semanal porque la ventana es otra.' },
     options: { races: Object.entries(P.RACES).map(([key, r]) => ({ key, label: r.label, taper_weeks: r.taper })), levels: Object.entries(P.LEVELS).map(([key, l]) => ({ key, label: l.label, max_weeks_without_deload: l.cycle })), week_types: WEEK_TYPE_LIST, equipment: Object.keys(P.EQUIPMENT) },
     rules: RULES,
   };
 }
 async function previewSeason(db, athleteId, args, today) {
   const [days, recent] = await Promise.all([profileDays(db, athleteId), recentState(db, athleteId, today)]);
-  const answers = cleanAnswers(args.answers, days, P.historyFromActivities(recent.activities, P.mondayOf(today)));
+  const answers = cleanAnswers(args.answers, days, P.historyFromActivities(runHistoryInputs(recent).list, P.mondayOf(today)));
   return { answers: P.compactAnswers(answers), ...seasonView(seasonPlan(answers, args.adjustments)) };
 }
 // Devuelve lo que se guarda como propuesta, o los fallos del Verificador (y entonces no se guarda nada).
@@ -177,7 +216,7 @@ async function seasonProposal(db, athleteId, args, today) {
   const justification = text(args.justification, 4000);
   if (!justification) throw bad('Falta justification: explica al entrenador por qué propones este plan.');
   const [days, recent] = await Promise.all([profileDays(db, athleteId), recentState(db, athleteId, today)]);
-  const answers = cleanAnswers(args.answers, days, P.historyFromActivities(recent.activities, P.mondayOf(today)));
+  const answers = cleanAnswers(args.answers, days, P.historyFromActivities(runHistoryInputs(recent).list, P.mondayOf(today)));
   const plan = seasonPlan(answers, args.adjustments), view = seasonView(plan);
   if (!plan.verification.ok) return { ok: false, verification: plan.verification, preview: view };
   return {

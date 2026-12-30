@@ -56,7 +56,7 @@ test('arranque real + /mcp con Supabase simulado', { timeout: 60000 }, async () 
     for (let i = 0; i < 100; i++) { try { const r = await fetch(`${base}/health`); if (r.status < 500) break; } catch {} await new Promise(r => setTimeout(r, 150)); }
     const post = async (token, body) => { const r = await fetch(`${base}/mcp?key=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, data: await r.json() }; };
     const init = await post(weekly, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'prueba', version: '1' } } });
-    assert.equal(init.data.result.serverInfo.version, '1.1.0');
+    assert.equal(init.data.result.serverInfo.version, '1.2.0');
     const list = await post(weekly, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     assert.deepEqual(list.data.result.tools.map(t => t.name).sort(), ['get_daily_report', 'get_session_analysis', 'get_weekly_coaching_context', 'list_athletes']);
     const full = await post(claude, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
