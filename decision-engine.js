@@ -21,7 +21,7 @@ const { blocksMinutes } = require('./assistant-blocks');
 
 const SCHEMA_VERSION = '1.1.0';
 const ENGINE_VERSION = '1.1.0-p0';
-const RULESET_VERSION = '2026-12-30.p0';
+const RULESET_VERSION = '2026-12-30.p0-sim1';
 const MODES = ['off', 'shadow', 'on'];
 const DECISIONS = ['increase', 'hold', 'reduce', 'reassess', 'insufficient_data'];
 
@@ -37,7 +37,17 @@ const DEFAULT_RULES = Object.freeze({
   threshold_gap_pct: 5,           // diferencia umbral en uso vs estimado que pide confirmación
   season_overreach_factor: 1.25,  // minutos de carrera del plan frente a lo confirmado reciente
   consistent_weeks_for_increase: 4,
+  // --- Correcciones tras la simulación sintética P0 (criterios deportivos: los decide el entrenador) ---
+  min_adherence_pct: 80,          // cumplimiento de obligatorias por debajo de esto: no se progresa
+  pain_no_intensity: 3,           // dolor reciente ≥ esto (0-10): sin sesiones intensas
+  poor_recovery_markers: 2,       // marcadores de recuperación peor que su base (sueño, VFC, pulso en reposo) para «mala recuperación»
+  return_reference_fallback: 0.5, // vuelta tras restricción sin carrera la semana pasada: referencia = media de semanas activas × esto
 });
+// Señales que, juntas, llevan a reevaluar.
+const TOLERANCE_CODES = ['RECENT_INTERRUPTION', 'EXCESS_RPE', 'STIMULUS_DEVIATION', 'SYMPTOMS_REPORTED', 'ACTIVE_INCIDENT', 'POOR_RECOVERY'];
+// Restricciones de intensidad que el verificador aplica a las sesiones intensas.
+const INTENSITY_BLOCKS = ['NO_INTENSITY_PENDING_REVIEW', 'NO_INTENSITY_SYMPTOMS', 'NO_INTENSITY_RETURN'];
+const addDaysIso = (iso, n) => { const d = new Date(`${String(iso).slice(0, 10)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 function mode(env = process.env) {
   const v = String((env && env.RUNFLOW_DECISION_ENGINE) || 'shadow').trim().toLowerCase();
@@ -71,6 +81,8 @@ function blockSemanticIssues(w) {
 
 // Coste previsto de una sesión del plan, no su etiqueta, prioridad ni si es opcional:
 // «opcional» afecta al cumplimiento, no al coste fisiológico (revisión PR #201, punto 3).
+// Prioridad A/B marca una sesión clave, no siempre intensa: una tirada larga o un rodaje suave no son «intensidad».
+const EASY_TITLE = /easy|base run|rodaje|suave|long run|tirada|recovery|regenera/;
 const HARD_ZONE = /\bz\s*[4-7]\b|umbral|threshold|vo2|series|fuerte|hard|sprint/i;
 const metaOf = w => (Array.isArray(w && w.blocks) ? w.blocks : []).find(b => b && b.type === 'runflow_meta') || {};
 function participationOf(w) { const v = (w && w.participation) || metaOf(w).participation || null; return ['adapted', 'pending_review', 'not_recommended'].includes(v) ? v : null; }
@@ -94,7 +106,7 @@ function plannedCost(w) {
   const hardBlock = blocks.some(b => ['central', 'steady'].includes(b.type) && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`));
   const t = norm(`${w.type || ''} ${w.title || ''} ${w.summary || ''}`);
   const rpe = P.expectedRpe(w);
-  const hard = hardBlock || /fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || ['A', 'B'].includes(w.priority) && P.isHardWorkout({ ...w, optional: false });
+  const hard = hardBlock || /fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || (['A', 'B'].includes(w.priority) && !EASY_TITLE.test(t) && P.isHardWorkout({ ...w, optional: false }));
   return { kind, hard: Boolean(hard), optional: Boolean(w.optional || metaOf(w).optional) };
 }
 const IMPACT = ['run', 'trail', 'football'];
@@ -206,6 +218,7 @@ function decide(signals, rules = DEFAULT_RULES) {
     recentPain.forEach(p => facts.push({ metric: 'pain', value: p.pain, unit: '0-10', source: p.context || 'registro', observed_at: p.date }));
     tolerance.add('SYMPTOMS_REPORTED');
     ask('¿Cómo está la molestia ahora? ¿Le limita al correr o al entrenar fuerza?');
+    if (num(top.pain) >= R.pain_no_intensity) constrain('NO_INTENSITY_SYMPTOMS', 'block', ['run', 'trail', 'bike', 'football'], `Dolor ${top.pain}/10 reciente (umbral ${R.pain_no_intensity}): sin sesiones intensas hasta que el entrenador lo revise.`);
   }
   const painHistory = (s.pain && s.pain.history) || [];
   painHistory.forEach(p => facts.push({ metric: 'pain', value: p.pain, unit: '0-10', source: p.context || 'registro', observed_at: p.date, status: 'antecedent_to_confirm' }));
@@ -282,6 +295,33 @@ function decide(signals, rules = DEFAULT_RULES) {
 
   // 11) Reservas fijas: se conservan siempre (asistir no es lo mismo que esfuerzo).
   for (const r of s.reservations || []) if (r.gap_kind) reason('RESERVATION_GAP', 'info', `${r.date}: clase reservada sin sesión en el plan (${r.gap_kind}). No es una falta de asistencia; el plan debe incluirla.`);
+
+  // 11b) Recuperación: varios marcadores peor que su base es una señal de tolerancia (no solo «falta el visto bueno»).
+  const rec = s.recovery || {};
+  if (rec.poor === true) {
+    reason('POOR_RECOVERY', 'warn', `Recuperación peor que su base en ${(rec.failing || []).join(', ') || 'varios marcadores'} (últimos 7 días frente a las 4 semanas previas).`);
+    tolerance.add('POOR_RECOVERY');
+    ask('¿Cómo está durmiendo y descansando estos días? ¿Hay estrés o enfermedad?');
+  }
+  // 11c) Cumplimiento: sin completar lo previsto no se progresa (no es un problema de tolerancia).
+  const adh = s.adherence || {};
+  if (num(adh.pct) !== null && num(adh.required_due) > 0 && num(adh.pct) < R.min_adherence_pct) {
+    reason('LOW_ADHERENCE', 'warn', `Cumplió ${adh.done}/${adh.required_due} sesiones obligatorias (${adh.pct} %, mínimo ${R.min_adherence_pct} % para progresar): se mantiene.`);
+    constrain('NO_PROGRESSION', 'warn', ['all'], 'Cumplimiento por debajo del mínimo: mantener lo previsto, sin subir.');
+    ask('¿Por qué no pudo hacer algunas sesiones (tiempo, cansancio, molestias)?');
+  }
+  // 11d) Semana de transición tras reevaluar: una semana sin progresar y con el volumen limitado al confirmado.
+  if (s.transition) {
+    reason('TRANSITION_WEEK', 'warn', `La semana anterior se ${s.transition.previous_decision === 'reassess' ? 'reevaluó la tolerancia' : 'mantuvo por datos'}${(s.transition.previous_codes || []).length ? ` (${s.transition.previous_codes.join(', ')})` : ''}: semana de transición antes de volver a progresar.`);
+    constrain('NO_PROGRESSION', 'block', ['run', 'trail', 'bike'], 'Semana de transición: sin subir el volumen confirmado.');
+  }
+  // 11e) Vuelta gradual tras levantar una restricción: sin intensidad y sin superar el volumen que ya tolera.
+  const released = Array.isArray(s.recently_released) ? s.recently_released : [];
+  if (released.length) {
+    reason('RETURN_AFTER_RESTRICTION', 'warn', `Restricción levantada hace poco (${released.map(r => `${r.released_at}: ${r.text || (r.scope || []).join(', ')}`).join('; ')}): vuelta gradual, sin intensidad y sin superar lo que ya tolera.`);
+    constrain('NO_PROGRESSION', 'block', ['run', 'trail', 'bike'], 'Vuelta tras restricción: sin subir el volumen confirmado.');
+    constrain('NO_INTENSITY_RETURN', 'block', ['run', 'trail', 'bike', 'football'], 'Vuelta tras restricción: sin sesiones intensas durante el periodo de vuelta.');
+  }
 
   // Combinación: una señal aislada no es receta; varias juntas degradan la decisión.
   const n = tolerance.size;
@@ -428,8 +468,10 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     }
 
     // Intensidad bloqueada: también si es opcional.
-    if (cost.hard && kind !== 'strength' && blockC('NO_INTENSITY_PENDING_REVIEW') && scopeCovers(c('NO_INTENSITY_PENDING_REVIEW').scope, kind)) {
-      add('INTENSITY_BLOCKED', 'block', `${ref.date || ''} «${ref.title || 'Sesión'}»${cost.optional ? ' (opcional)' : ''}: sesión intensa con la intensidad bloqueada hasta reevaluar. Opcional no significa ligera.`, { workout: ref });
+    const intensityBlock = INTENSITY_BLOCKS.find(code => blockC(code) && scopeCovers(c(code).scope, kind));
+    if (cost.hard && kind !== 'strength' && intensityBlock) {
+      const why = { NO_INTENSITY_PENDING_REVIEW: 'hasta reevaluar', NO_INTENSITY_SYMPTOMS: 'por dolor reciente', NO_INTENSITY_RETURN: 'durante la vuelta tras una restricción' }[intensityBlock];
+      add('INTENSITY_BLOCKED', 'block', `${ref.date || ''} «${ref.title || 'Sesión'}»${cost.optional ? ' (opcional)' : ''}: sesión intensa con la intensidad bloqueada ${why}. Opcional no significa ligera.`, { workout: ref, constraint: intensityBlock });
       actions.push({ type: 'retain_pending_review', workout: ref, note: 'Retirar del plan; no sustituir por otro trabajo intenso. Si el entrenador quiere, rodaje suave corto o descanso.' });
     }
     // Clase reservada con la tolerancia en revisión: participación explícita o esfuerzo previsto moderado.
@@ -503,6 +545,29 @@ function recoveryGood(rec) {
   if (!checks.length) return null;
   return checks.every(Boolean);
 }
+// Igual que recoveryGood, pero dice cuáles fallan: «mala recuperación» = al menos N marcadores peor que su base.
+function recoveryStatus(rec, rules = DEFAULT_RULES) {
+  const good = recoveryGood(rec);
+  if (good === null) return { good: null, poor: null, failing: [] };
+  const m = k => (rec[k] && rec[k].last7 && rec[k].prev28 && rec[k].last7.n && rec[k].prev28.n ? { now: rec[k].last7.mean, base: rec[k].prev28.mean } : null);
+  const sleep = m('sleep_h'), hrv = m('hrv'), rhr = m('resting_hr');
+  const failing = [sleep && sleep.now < sleep.base - 0.75 && 'sueño', hrv && hrv.now < hrv.base * 0.9 && 'VFC', rhr && rhr.now > rhr.base + 5 && 'pulso en reposo'].filter(Boolean);
+  return { good, poor: failing.length >= (rules.poor_recovery_markers || 2), failing };
+}
+// Referencia de volumen «que ya tolera» para limitar una semana sin progresión.
+// Vuelta tras restricción: lo corrido la semana revisada (o, si no corrió, media de semanas activas × factor).
+// Resto: el mayor entre la semana revisada y la media de semanas con carrera (las semanas a cero no la hunden).
+function recentRunReference(hist, review, extra) {
+  const last = num((((review || {}).summary || {}).executed || {}).running_minutes);
+  const active = hist.filter(w => (w.running_minutes || 0) > 0);
+  const activeAvg = active.length ? Math.round(active.reduce((t, w) => t + w.running_minutes, 0) / active.length) : null;
+  if (Array.isArray(extra.recently_released) && extra.recently_released.length) {
+    if (last) return last;
+    return activeAvg === null ? null : Math.round(activeAvg * DEFAULT_RULES.return_reference_fallback);
+  }
+  if (last === null && activeAvg === null) return null;
+  return Math.max(last || 0, activeAvg || 0);
+}
 function signalsFromWeeklyContext(ctx, extra = {}) {
   const c = ctx || {};
   const ath = c.athlete || {}, goals = c.goals || {}, cons = c.constraints || {};
@@ -525,6 +590,7 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
   const goalNorm = norm(goalName);
   const mode = extra.mode || (/futbol|football/.test(goalNorm) || footballUnits > 0 ? 'football'
     : /trail|montana|ultra/.test(goalNorm) ? 'trail'
+      : /cicl|bici|bike|cycl|btt|gravel|gran fondo/.test(goalNorm) ? 'bike'
       : /senderismo|caminar|salud|fitness/.test(goalNorm) ? 'general_fitness'
         : (c.season && c.season.guided) || /10k|5k|media|maraton|carrera|correr|run/.test(goalNorm) ? 'running' : 'unknown');
   let consistent = 0;
@@ -576,10 +642,13 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     reservations: fixed.filter(x => x.kind === 'guided_strength').map(x => ({ date: x.date, kind: x.kind, duration_min: x.duration_min, status: x.status, gap_kind: x.gap_kind || null, required: x.required })),
     availability: ((c.availability || {}).target_days || []).map(d => ({ date: d.date, status: d.status, minutes: d.minutes, sports: d.sports, double: d.double })),
     football: { program_detected: programDetected, confirmed_units: footballUnits, scheduled, match_confirmed: scheduled.some(x => x.kind === 'match') ? true : null },
-    history: { avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length },
+    history: { recent_run_minutes: recentRunReference(hist, review, extra), avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length },
     intensity_sources: hrDomains.length ? [{ method: 'minutos por zonas de pulso (Z1-Z2 / Z3 / Z4+)', values: hrDomains[hrDomains.length - 1].intensity_min, source: 'Intervals (pulso)' }] : [],
     zones,
-    recovery: extra.recovery || { good: recoveryGood(c.recovery) },
+    recovery: extra.recovery || recoveryStatus(c.recovery),
+    adherence: (review.summary || {}).adherence || null,
+    recently_released: Array.isArray(extra.recently_released) ? extra.recently_released : [],
+    transition: extra.transition || null,
     plan: extra.plan || null,
   };
 }
@@ -608,5 +677,6 @@ async function previewBatch(ids, readOne, { retries = 1, timeoutMs = 20000 } = {
 
 module.exports = {
   SCHEMA_VERSION, ENGINE_VERSION, RULESET_VERSION, DEFAULT_RULES, MODES, DECISIONS,
+  TOLERANCE_CODES, INTENSITY_BLOCKS, addDaysIso, recoveryStatus, recentRunReference,
   mode, decide, sportingCheck, blockSemanticIssues, plannedCost, disciplineOf, participationOf, signalsFromWeeklyContext, previewBatch, recoveryGood,
 };

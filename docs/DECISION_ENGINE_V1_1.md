@@ -83,3 +83,20 @@ herramientas: hay que crear una nueva para verla).
 - Pantalla del Coach para restricciones y para ver la decisión en sombra (hoy solo por API/MCP).
 - Prueba con datos reales en modo sombra y revisión humana con la rúbrica (≥ 17/20).
 - Los criterios iniciales (`DEFAULT_RULES`) deben revisarlos el entrenador.
+
+## Correcciones tras la simulación sintética P0 (ruleset `2026-12-30.p0-sim1`)
+
+Batería: `scripts/sim-synthetic-p0.cjs` (10 perfiles sintéticos × 8 semanas). Pruebas: `scripts/test-v11-p0-sim-fixes.cjs`.
+Los umbrales marcados con (C) son criterios deportivos provisionales: los decide el entrenador.
+
+| # | Fallo | Corrección |
+|---|-------|-----------|
+| 1 | Cumplimiento bajo no frenaba la progresión | `LOW_ADHERENCE`: obligatorias cumplidas < 80 % (C) → mantener (ámbar). La sesión de hoy cuenta si ya está hecha o saltada. |
+| 2 | Mala recuperación no era señal | `POOR_RECOVERY`: ≥ 2 marcadores (C) peor que su base (sueño −0,75 h, VFC −10 %, pulso +5) es señal de tolerancia: sola mantiene, con otra reevalúa. |
+| 3 | Sin semana de transición tras reevaluar | `TRANSITION_WEEK`: si la semana anterior fue «reevaluar», esta no progresa y el volumen de carrera no pasa de lo confirmado × 1,1 (C). |
+| 4 | Sin vuelta gradual tras levantar una restricción | `RETURN_AFTER_RESTRICTION`: 14 días (C) tras resolverla, sin intensidad y sin superar lo que ya tolera. |
+| 5 | Dolor 3 permitía intensidad | `NO_INTENSITY_SYMPTOMS`: dolor reciente ≥ 3/10 (C) bloquea sesiones intensas. |
+| 6 | No había forma de registrar «sin restricciones» | `POST /api/coach/assistant-restrictions/:athleteId/confirm-none` (solo entrenador). Vale 12 semanas (C) o hasta que se registre otra restricción. Resolver la última restricción con nota también cuenta como estado conocido. |
+| 7 | Objetivo de ciclismo no detectado | Modalidad `bike` desde el objetivo (cicl, bici, bike, btt, gravel, gran fondo). Sigue sin plan de bici (P1). |
+| 8 | Referencia de vuelta hundida por semanas a cero | `history.recent_run_minutes`: mayor entre la semana revisada y la media de semanas con carrera; en la vuelta, lo corrido la semana revisada (o media activa × 0,5 (C) si no corrió). |
+| — | Una tirada larga de prioridad A contaba como «intensa» | Prioridad A/B solo es intensidad si el título no es de rodaje/tirada. |

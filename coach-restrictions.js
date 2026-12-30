@@ -11,7 +11,9 @@ const crypto = require('crypto');
 
 const CATEGORY = '__runflow_coach_restriction__';
 const SCOPES = ['run', 'trail', 'bike', 'strength', 'football', 'impact', 'intensity', 'supplemental_load', 'all'];
-const KINDS = ['restriction', 'antecedent'];
+const KINDS = ['restriction', 'antecedent', 'none_confirmed'];
+const NONE_VALID_DAYS = 84; // «sin restricciones» confirmado vale 12 semanas o hasta que se registre otra restricción
+const RELEASE_DAYS = 14; // una restricción resuelta hace menos de 14 días marca la vuelta gradual
 const enc = encodeURIComponent;
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -55,7 +57,27 @@ async function listRestrictions(db, athleteId) {
   return (rows || []).map(view);
 }
 async function activeRestrictions(db, athleteId, today = null) {
-  return (await listRestrictions(db, athleteId)).filter(r => isActive(r, today) && r.kind !== 'antecedent');
+  return (await listRestrictions(db, athleteId)).filter(r => isActive(r, today) && !['antecedent', 'none_confirmed'].includes(r.kind));
+}
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${String(a).slice(0, 10)}T12:00:00Z`)) / 86400000);
+// Estado completo para el Decision Engine: activas, «sin restricciones» confirmado (vigente) y liberadas hace poco.
+async function restrictionStatus(db, athleteId, today) {
+  const all = await listRestrictions(db, athleteId);
+  const active = all.filter(r => isActive(r, today) && !['antecedent', 'none_confirmed'].includes(r.kind));
+  const lastRestriction = all.filter(r => r.kind === 'restriction').map(r => String(r.created_at || r.start_date || '').slice(0, 10)).sort().pop() || null;
+  // Estado conocido sin restricciones: confirmación expresa, o el entrenador resolvió la última con nota de revisión.
+  const none = [
+    ...all.filter(r => r.kind === 'none_confirmed' && r.status === 'active').map(r => String(r.created_at || r.start_date || '').slice(0, 10)),
+    ...all.filter(r => r.kind === 'restriction' && r.status === 'resolved' && r.last_review && r.last_review.at).map(r => String(r.last_review.at).slice(0, 10)),
+  ].filter(Boolean).sort().pop() || null;
+  const confirmedNone = Boolean(!active.length && none && daysBetween(none, today) <= NONE_VALID_DAYS && (!lastRestriction || lastRestriction <= none));
+  const recentlyReleased = all.filter(r => r.kind === 'restriction' && r.status === 'resolved' && r.updated_at && daysBetween(r.updated_at, today) >= 0 && daysBetween(r.updated_at, today) <= RELEASE_DAYS)
+    .map(r => ({ id: r.id, text: r.text, scope: r.scope, released_at: String(r.updated_at).slice(0, 10) }));
+  return { active, confirmedNone, confirmedNoneAt: confirmedNone ? none : null, recentlyReleased };
+}
+// El entrenador confirma que no hay restricciones (queda registrado; nunca lo hace un asistente).
+async function confirmNone(db, { coachId, athleteId, note = '', now = new Date() }) {
+  return saveRestriction(db, { coachId, athleteId, input: { text: `Sin restricciones (confirmado por el entrenador)${note ? `: ${note}` : ''}`, kind: 'none_confirmed', scope: ['all'], no_increase: false, start_date: now.toISOString().slice(0, 10) }, now });
 }
 // Forma que entiende el Decision Engine.
 function asSignal(r) {
@@ -84,4 +106,4 @@ async function saveRestriction(db, { coachId, athleteId, id = null, input, revie
   return { id: String(id), ...data };
 }
 
-module.exports = { CATEGORY, SCOPES, KINDS, clean, weakens, isActive, listRestrictions, activeRestrictions, asSignal, saveRestriction };
+module.exports = { CATEGORY, SCOPES, KINDS, NONE_VALID_DAYS, RELEASE_DAYS, clean, weakens, isActive, listRestrictions, activeRestrictions, restrictionStatus, confirmNone, asSignal, saveRestriction };

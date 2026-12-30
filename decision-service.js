@@ -34,17 +34,28 @@ async function previewForAthlete(deps, args = {}) {
     try { base = await planner.weekBase(deps.db, athleteId, target, today); } catch (error) { baseError = String(error.message || error).slice(0, 200); }
   }
   // Restricciones: si no se pueden leer, no se supone que no existan (fail-closed en modo activo).
-  let structured = [], restrictionsStatus = 'ok';
-  try { structured = await restrictionsLib.activeRestrictions(deps.db, athleteId, today); } catch { structured = []; restrictionsStatus = 'unavailable'; }
+  let structured = [], restrictionsStatus = 'ok', rstatus = { confirmedNone: false, recentlyReleased: [] };
+  try { rstatus = await restrictionsLib.restrictionStatus(deps.db, athleteId, today); structured = rstatus.active; } catch { structured = []; restrictionsStatus = 'unavailable'; }
   const workouts = args.workouts || (base ? base.workouts : []);
   const planned = workouts.length ? runMinutes(workouts) : null;
   const signals = DE.signalsFromWeeklyContext(ctx, {
     restrictions: structured.map(restrictionsLib.asSignal),
     restrictions_status: restrictionsStatus,
+    restrictions_confirmed_none: rstatus.confirmedNone,
+    recently_released: rstatus.recentlyReleased,
     plan: workouts.length ? { workouts, structural_ok: base ? base.verification.ok : null, planned_run_minutes: planned } : null,
   });
-  const decision = DE.decide(signals);
-  const check = DE.sportingCheck({ workouts, decision, reservations: signals.reservations, signals, structuralOk: base ? base.verification.ok : (args.structuralOk ?? null), plannedRunMinutes: planned, referenceRunMinutes: signals.history.avg_run_minutes, explicitPlan: args.explicitPlan === true ? true : (base ? true : null), fromDate: args.fromDate || null });
+  let decision = DE.decide(signals);
+  // Semana de transición: si la semana anterior se reevaluó, esta no progresa. Solo se mira si hoy saldría «progresar».
+  // (La semana anterior se calcula con los datos de hoy; si no se puede leer, no se progresa.)
+  if (decision.decision === 'increase' && !args._noTransition) {
+    try {
+      const prev = await previewForAthlete(deps, { athlete_id: athleteId, review_week_start: DE.addDaysIso(reviewStart, -7), _noTransition: true, _decisionOnly: true });
+      if (prev.decision.decision === 'reassess') decision = DE.decide({ ...signals, transition: { previous_decision: 'reassess', previous_codes: prev.decision.reason_codes.filter(c => DE.TOLERANCE_CODES.includes(c)) } });
+    } catch { decision = DE.decide({ ...signals, transition: { previous_decision: 'unknown', previous_codes: [] } }); }
+  }
+  if (args._decisionOnly) return { decision };
+  const check = DE.sportingCheck({ workouts, decision, reservations: signals.reservations, signals, structuralOk: base ? base.verification.ok : (args.structuralOk ?? null), plannedRunMinutes: planned, referenceRunMinutes: signals.history.recent_run_minutes ?? signals.history.avg_run_minutes, explicitPlan: args.explicitPlan === true ? true : (base ? true : null), fromDate: args.fromDate || null });
   decision.verifier = { structural: check.structural, sporting: check.sporting, reasons: check.reasons.map(r => r.code) };
   return {
     mode: deps.mode || DE.mode(),

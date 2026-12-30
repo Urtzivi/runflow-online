@@ -16,7 +16,7 @@ const restrictionsLib = require('../coach-restrictions.js');
 const DE = require('../decision-engine.js');
 // Contrafactual: «sin restricciones» confirmado por el entrenador (hoy la ficha no tiene forma de registrarlo).
 const COUNTERFACTUAL = process.env.SIM_RESTRICTIONS_CONFIRMED_NONE === '1';
-if (COUNTERFACTUAL) { const orig = DE.signalsFromWeeklyContext; DE.signalsFromWeeklyContext = (ctx, extra = {}) => orig(ctx, { ...extra, restrictions_confirmed_none: true }); }
+// Con la corrección 6, el entrenador puede dejar constancia de «sin restricciones»: en este modo lo hace al empezar (perfiles sin restricción).
 
 const OUT = process.argv[2] || '/tmp/sim-synthetic';
 const START = '2027-01-04'; // lunes de la semana objetivo 1
@@ -99,8 +99,9 @@ function seed(pr) {
 // Ejecuta la semana revisada: lo publicado (plan del motor de la semana anterior) con la variación indicada.
 function execute(t, A, monday, workouts, v) {
   const done = Math.round(workouts.length * v.compliance);
-  // Primero se pierden las sesiones no dirigidas (la clase reservada se suele mantener).
-  const order = [...workouts].sort((a, b) => Number(Boolean(b.guided)) - Number(Boolean(a.guided)));
+  // Se pierden primero las sesiones obligatorias no dirigidas (la clase reservada se suele mantener; saltarse un opcional no es incumplimiento).
+  const rank = w => (w.guided ? 0 : DE.plannedCost(w).optional ? 1 : 2);
+  const order = [...workouts].sort((a, b) => rank(a) - rank(b));
   order.forEach((w, i) => {
     const ok = i < done;
     const exp = P.expectedRpe(w) ?? 4;
@@ -130,6 +131,7 @@ async function runProfile(pr) {
   const { A, t, answers } = seed(pr);
   const db = makeDb(t);
   if (pr.restriction) await restrictionsLib.saveRestriction(db, { coachId: COACH, athleteId: A, input: { text: 'Vuelta tras tendinopatía: no aumentar carrera sin revisión', scope: ['run'], no_increase: true, start_date: add(START, -21) } });
+  else if (COUNTERFACTUAL) await restrictionsLib.confirmNone(db, { coachId: COACH, athleteId: A, now: new Date(`${add(START, -8)}T10:00:00Z`) });
   const rows = [];
   let prevWorkouts = null;
   for (let k = 1; k <= 8; k += 1) {
@@ -146,7 +148,7 @@ async function runProfile(pr) {
       execute(t, A, review, ws, v);
     } else if (!pr.race || k === 1) executeHabit(t, A, review, pr, v);
     // El PATCH del Supabase simulado no se aplica: el entrenador «resuelve» la restricción directamente en la fila.
-    if (v.releaseRestriction) t.workout_templates.filter(r => r.category === restrictionsLib.CATEGORY).forEach(r => { r.template_data = { ...r.template_data, status: 'resolved', review_note: 'Sin dolor: el entrenador la libera.' }; });
+    if (v.releaseRestriction) t.workout_templates.filter(r => r.category === restrictionsLib.CATEGORY).forEach(r => { const at = `${add(review, 6)}T10:00:00.000Z`; r.template_data = { ...r.template_data, status: 'resolved', updated_at: at, last_review: { note: 'Sin dolor: el entrenador la libera.', by: COACH, at } }; });
     const now = new Date(`${add(review, 6)}T19:00:00Z`);
     const today = add(review, 6);
     let base = null, baseErr = null;
@@ -157,7 +159,7 @@ async function runProfile(pr) {
     rows.push({
       week: k, target, variation: v,
       old: base ? { decision: base.advice.decision, label: base.advice.label, week_type: base.week.type, phase: base.week.phase, minutes: base.week.minutes, adjusted_minutes: base.week.adjusted_minutes, run_minutes: sum(ws, isRun), sessions: ws.length, hard: ws.filter(w => P.isHardWorkout(w)).length, structural_ok: base.verification.ok, guided: ws.filter(w => (w.blocks || []).some(b => b.type === 'runflow_meta' && b.guided_gym)).length } : { error: baseErr || 'sin temporada guiada (el motor no planifica esta modalidad)' },
-      v11: { decision: out.decision.decision, readiness: out.decision.readiness, data_status: out.decision.data_status, confidence: out.decision.confidence, reason_codes: out.decision.reason_codes, constraints: out.decision.constraints.map(c => `${c.code}:${c.severity}`), missing: out.decision.minimums_missing, sporting: out.plan_check.sporting, check_codes: [...new Set(out.plan_check.reasons.map(r => r.code))], progression: out.decision.intervention.progression },
+      v11: { decision: out.decision.decision, readiness: out.decision.readiness, data_status: out.decision.data_status, confidence: out.decision.confidence, reason_codes: out.decision.reason_codes, constraints: out.decision.constraints.map(c => `${c.code}:${c.severity}`), missing: out.decision.minimums_missing, sporting: out.plan_check.sporting, check_texts: out.plan_check.reasons.filter(r => r.severity === "block").map(r => r.text).slice(0, 4), check_codes: [...new Set(out.plan_check.reasons.map(r => r.code))], progression: out.decision.intervention.progression },
     });
     prevWorkouts = ws.length ? ws : null;
   }

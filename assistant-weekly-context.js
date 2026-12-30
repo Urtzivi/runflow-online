@@ -400,7 +400,9 @@ function reconcile({ dates, workouts, activities, logs, today, tz, reviewOpen })
 }
 
 function summarise(rec, { today, endDate, reviewOpen }) {
-  const due = rec.sessions.filter(s => s.required && s.plan_state === 'published' && (s.date < today || (s.date === today && !reviewOpen) || (!reviewOpen && s.date <= endDate)));
+  // Hoy cuenta si la semana está cerrada o si la sesión de hoy ya tiene resultado confirmado (hecha o saltada).
+  const settledToday = s => s.date === today && ['completed', 'partial', 'modified', 'skipped_confirmed'].includes(s.status);
+  const due = rec.sessions.filter(s => s.required && s.plan_state === 'published' && (s.date < today || (s.date === today && !reviewOpen) || settledToday(s) || (!reviewOpen && s.date <= endDate)));
   const done = due.filter(s => ['completed', 'partial', 'modified'].includes(s.status));
   const certain = rec.units.filter(u => !u.link || u.link.method !== 'ambiguous');
   const doubtful = rec.units.filter(u => u.link && u.link.method === 'ambiguous');
