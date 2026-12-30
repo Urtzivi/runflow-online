@@ -14,6 +14,8 @@ const RunflowRoute = require('./public/js/route-compare.js');
 const LoadScale = require('./public/js/load-scale.js');
 const RunflowWeekShare = require('./public/js/week-share.js');
 const RunflowTraining = require('./public/js/coach-training-model.js');
+const PlannerV2Audit = require('./public/js/planner-v2-audit.js');
+const RunflowGuidedPlan = require('./public/js/running-guided-plan.js');
 const { compareDetailedBlocks, detailedBlocks, findPreviousComparable, identity, sessionBlockAnalysis } = require('./session-comparison-metrics');
 
 const PORT = Number(process.env.PORT || 8787);
@@ -1581,9 +1583,65 @@ globalThis.__runflowWeekWriter = {
   publish: publishWeekWithSync,
 };
 
+// Planificador V2 · auditor común (docs/planner-v2/AVANCE.md). RUNFLOW_PLANNER_V2:
+//   off (por defecto) → no hace nada; shadow → calcula, lo deja en el log y en la respuesta, no bloquea;
+//   on → un hallazgo de bloqueo impide guardar o publicar (409 PLANNER_V2_BLOCKED).
+function plannerV2Mode() {
+  const value = String(process.env.RUNFLOW_PLANNER_V2 || 'off').trim().toLowerCase();
+  return ['shadow', 'on'].includes(value) ? value : 'off';
+}
+
+async function plannerV2Context(athleteId, weekStart) {
+  if (DEMO_MODE) {
+    const athlete = demo.athletes.find(item => item.id === athleteId) || {};
+    const weeks = [...(athlete.microcycles || []), ...(athlete.week ? [athlete.week] : [])];
+    const saved = (weeks.find(item => item.week_start === weekStart) || {}).workouts || [];
+    const previous = weeks.flatMap(item => item.workouts || []).filter(item => item.workout_date === addDays(weekStart, -1));
+    return { availability: safeObject(athlete.profile && athlete.profile.availability), saved, previous };
+  }
+  const [availability, savedWeeks, previous] = await Promise.all([
+    athleteTrainingAvailability(athleteId),
+    prodRows('training_weeks', `athlete_id=eq.${encodeURIComponent(athleteId)}&week_start=eq.${weekStart}&select=id&limit=1`),
+    prodRows('workouts', `athlete_id=eq.${encodeURIComponent(athleteId)}&workout_date=eq.${addDays(weekStart, -1)}&select=id,workout_date,sport,title,planned_duration_min,blocks,is_strength`),
+  ]);
+  const saved = savedWeeks[0]
+    ? await prodRows('workouts', `training_week_id=eq.${encodeURIComponent(savedWeeks[0].id)}&select=id,workout_date,sport,title,planned_duration_min,blocks,is_strength`)
+    : [];
+  return { availability, saved, previous };
+}
+
+async function plannerV2Gate(athleteId, week, publish) {
+  const mode = plannerV2Mode();
+  if (mode === 'off') return null;
+  let audit;
+  try {
+    const context = await plannerV2Context(athleteId, week.week_start);
+    audit = PlannerV2Audit.auditWeek({
+      weekStart: week.week_start,
+      workouts: week.workouts,
+      days: RunflowGuidedPlan.daysFromProfile({ availability: context.availability }),
+      previous: context.previous,
+      saved: context.saved,
+      today: localDateInTimeZone(),
+    });
+  } catch (error) {
+    // Una lectura fallida nunca se convierte en permiso: en modo on no se guarda.
+    if (mode === 'on') throw Object.assign(new Error(`Auditor RunFlow: no se han podido leer los datos del atleta (${error.message}). No se guarda.`), { status: 503, code: 'PLANNER_V2_UNAVAILABLE' });
+    console.error('[planner-v2] audit context', error.message);
+    return null;
+  }
+  const { sessions, ...brief } = audit;
+  console.log('[planner-v2]', mode, JSON.stringify({ athlete: athleteId, week: week.week_start, publish, verdict: audit.verdict, rules: audit.findings.map(f => f.ruleId) }));
+  if (mode === 'on' && !audit.ok) {
+    throw Object.assign(new Error(PlannerV2Audit.summary(audit)), { status: 409, code: 'PLANNER_V2_BLOCKED', details: { code: 'PLANNER_V2_BLOCKED', audit: brief } });
+  }
+  return brief;
+}
+
 async function saveWeek(athleteId, body, publish = false) {
   const week = normaliseWeek(body, athleteId);
   await assertWorkoutsFitAvailability(athleteId, week.workouts);
+  const plannerV2 = await plannerV2Gate(athleteId, week, publish);
   if (publish) {
     week.status = 'published';
     week.published_at = new Date().toISOString();
@@ -1612,7 +1670,7 @@ async function saveWeek(athleteId, body, publish = false) {
     else athlete.week = savedWeek;
     if (athlete.metrics) athlete.metrics.planned_load = week.target_load;
     saveDemo();
-    return savedWeek;
+    return plannerV2 ? { ...savedWeek, planner_v2_audit: plannerV2 } : savedWeek;
   }
 
   const existingRows = await prodRows(
@@ -1653,7 +1711,7 @@ async function saveWeek(athleteId, body, publish = false) {
 
   const savedWeek = weekRows[0];
   const savedWorkouts = await persistWeekWorkouts(savedWeek, athleteId, week.workouts, week.status);
-  return { ...savedWeek, workouts: savedWorkouts };
+  return { ...savedWeek, workouts: savedWorkouts, ...(plannerV2 ? { planner_v2_audit: plannerV2 } : {}) };
 }
 
 function normaliseSeason(body, athleteId, existing = {}) {
@@ -3399,7 +3457,8 @@ function structuredWorkoutDurationMin(workout) {
       const workFactor = String(block.work_unit || 'm') === 's' ? 1 : 60;
       const recoveryFactor = String(block.recovery_unit || 'm') === 's' ? 1 : 60;
       seconds += reps * Math.max(0, Number(block.work_value || 0)) * workFactor;
-      if (reps > 1) seconds += reps * Math.max(0, Number(block.recovery_value || 0)) * recoveryFactor;
+      // Pausa tras cada repetición (convención histórica) salvo recovery_after_last: false → n − 1 pausas.
+      if (reps > 1) seconds += (block.recovery_after_last === false ? reps - 1 : reps) * Math.max(0, Number(block.recovery_value || 0)) * recoveryFactor;
     } else if (block.type === 'steady') {
       if (!block.duration_min && String(block.work_unit || 'm') === 'km') return null;
       const factor = block.duration_min || String(block.work_unit || 'm') !== 's' ? 60 : 1;
@@ -3452,10 +3511,18 @@ function compileIntervalsWorkoutDescription(workout) {
       if (!work) return;
       if (lines.length) lines.push('');
       const name = sanitiseText(block.name || 'Bloque principal', 100) || 'Bloque principal';
-      if (reps > 1) lines.push(`${name} ${reps}x`);
+      // Sin pausa tras la última repetición: (n − 1) × (trabajo + pausa) y una última repetición sola.
+      const splitLast = reps > 1 && recovery && block.recovery_after_last === false;
+      const loopReps = splitLast ? reps - 1 : reps;
+      if (loopReps > 1) lines.push(`${name} ${loopReps}x`);
       else lines.push(name);
       pushStep(work, block.target, name, workout.session_objective, workout.adaptation_target, 'Z2');
-      if (recovery) pushStep(recovery, block.recovery_target, 'Z1');
+      if (recovery && (reps > 1 || !splitLast)) pushStep(recovery, block.recovery_target, 'Z1');
+      if (splitLast) {
+        lines.push('');
+        lines.push(`${name} (última)`);
+        pushStep(work, block.target, name, workout.session_objective, workout.adaptation_target, 'Z2');
+      }
       return;
     }
 

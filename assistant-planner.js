@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const P = require('./public/js/running-guided-plan.js');
+const V2 = require('./public/js/planner-v2-audit.js');
 const { blockFailures, isMarked, isStrength } = require('./assistant-blocks');
 const { easyPulseFailures } = require('./assistant-zones');
 
@@ -217,7 +218,12 @@ async function verifyWeekProposal(db, athleteId, weekStart, workouts, semaforo, 
   const days = await profileDays(db, athleteId);
   const result = P.verifyWeek({ weekStart, workouts, days, semaforo });
   const failures = [...result.failures, ...blockFailures(workouts), ...easyPulseFailures(workouts, zones, { isMarked, isStrength, isHard: P.isHardWorkout })];
-  return { ok: failures.length === 0, failures };
+  // Planificador V2: el mismo auditor que el servidor aplica al guardar (RUNFLOW_PLANNER_V2 = shadow | on).
+  const mode = String(process.env.RUNFLOW_PLANNER_V2 || 'off').trim().toLowerCase();
+  if (mode !== 'shadow' && mode !== 'on') return { ok: failures.length === 0, failures };
+  const { sessions, ...audit } = V2.auditWeek({ weekStart, workouts, days });
+  if (mode === 'on') audit.findings.filter(f => f.severity === V2.SEVERITY.BLOCK).forEach(f => failures.push({ rule: `v2_${f.ruleId}`, text: f.text, ...(f.date ? { date: f.date } : {}) }));
+  return { ok: failures.length === 0, failures, planner_v2_audit: audit };
 }
 
 module.exports = { RULES, cleanAnswers, seasonPlan, seasonView, calendarWeeks, planningContext, previewSeason, seasonProposal, weekBase, verifyWeekProposal, libraryRows };
