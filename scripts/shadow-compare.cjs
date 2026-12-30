@@ -31,7 +31,7 @@ const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDa
 function fingerprint(ctx) {
   if (!ctx || ctx.error) return null;
   const r = ctx.review || {};
-  const pick = { units: (r.executed_units || []).map(u => [u.unit_id, u.date, u.minutes, u.feedback && u.feedback.rpe, u.feedback && u.feedback.pain]), sessions: (r.sessions || []).map(x => [x.workout_id, x.date, x.planned && x.planned.minutes, x.status]), target: ((ctx.target_week || {}).days || []).map(d => [d.date, (d.planned || []).length, (d.reservations || []).length]), constraints: ctx.constraints || null, availability: ctx.availability || null };
+  const pick = { units: (r.executed_units || []).map(u => [u.unit_id, u.date, u.minutes, u.feedback && u.feedback.rpe, u.feedback && u.feedback.pain]), sessions: (r.sessions || []).map(x => [x.workout_id, x.date, x.planned && x.planned.minutes, x.status]), target: ((ctx.target_week || {}).days || []).map(d => [d.date, (d.planned || []).length, (d.reservations || []).length]), constraints: ctx.constraints || null, availability: ctx.availability || null, history: (((ctx.history || {}).weeks) || []).map(w => [w.start || w.week_start, w.units, w.running_minutes]) };
   return crypto.createHash('sha256').update(JSON.stringify(pick)).digest('hex').slice(0, 16);
 }
 const [phase, dir, ...ids] = process.argv.slice(2);
