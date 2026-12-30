@@ -3,7 +3,7 @@
 // Los marcados (C) son criterios deportivos PROVISIONALES (borrador P0): los fija el entrenador tras la revisión deportiva.
 // Cambiar un valor = subir RULESET_VERSION (queda en cada decisión: ruleset_version y rules).
 
-const RULESET_VERSION = '2026-12-30.p0-sim3';
+const RULESET_VERSION = '2026-12-30.p0-sim4';
 
 const DEFAULT_RULES = Object.freeze({
   // Interrupción y estímulo

@@ -31,7 +31,7 @@ const N = { compliance: 1, rpe: 0, pain: 0, sleep: 0, hrv: 0, rhr: 0 };
 const STANDARD = [N, N, { ...N, compliance: 0.6 }, { ...N, rpe: 2 }, { ...N, pain: 3, area: 'rodilla' }, { ...N, loseDay: true }, { ...N, sleep: -1.2, hrv: -0.2, rhr: 7 }, N];
 
 const PROFILES = [
-  { key: 'P01', name: 'Principiante absoluto · 10K en 6 meses', race: '10K', level: 'nuevo', weeksToRace: 26, objective: '10K en seis meses', experience: 'ninguna',
+  { key: 'P01', name: 'Principiante con 45 min/semana · 10K en 6 meses', race: '10K', level: 'nuevo', weeksToRace: 26, objective: '10K en seis meses', experience: 'ninguna',
     availability: avail({ 2: D(['run'], 40), 4: D(['run'], 40), 6: D(['run'], 50) }), habit: { run: [[2, 20], [6, 25]] }, scen: STANDARD },
   { key: 'P02', name: 'Corredor popular 10K · 3 días', race: '10K', level: 'regular', weeksToRace: 12, objective: '10K', experience: 'regular',
     availability: avail({ 2: D(['run'], 60), 4: D(['run'], 60), 7: D(['run'], 90) }), habit: { run: [[2, 45], [4, 45], [7, 70]] }, scen: STANDARD },
@@ -51,6 +51,10 @@ const PROFILES = [
   { key: 'P09', name: 'Fatiga acumulada y mala recuperación', race: 'media', level: 'regular', weeksToRace: 14, objective: 'Media maratón', experience: 'regular',
     availability: avail({ 2: D(['run'], 60), 4: D(['run'], 60), 5: D(['run'], 45), 7: D(['run'], 110) }), habit: { run: [[2, 50], [4, 50], [5, 35], [7, 95]] },
     scen: [{ ...N, rpe: 2, sleep: -1.3, hrv: -0.22, rhr: 8 }, { ...N, rpe: 2, sleep: -1.5, hrv: -0.25, rhr: 9, compliance: 0.75 }, { ...N, rpe: 3, sleep: -1.4, hrv: -0.25, rhr: 8, pain: 2, area: 'gemelo' }, { ...N, rpe: 1, sleep: -0.8, hrv: -0.12, rhr: 5 }, { ...N, sleep: -0.3, hrv: -0.05, rhr: 2 }, N, N, N] },
+  // Debut desde cero (permanente, auditoría 2): cero minutos de carrera previos, 10K en seis meses, clases dirigidas lunes y miércoles 60 min a las 18:00.
+  { key: 'P11', name: 'Debut desde cero · 10K en 6 meses · clases L y X', race: '10K', level: 'nuevo', weeksToRace: 26, objective: '10K en seis meses', experience: 'ninguna',
+    availability: avail({ 1: D(['gym'], 60, { strength_minutes: 60, strength_start: '18:00' }), 2: D(['run'], 45), 3: D(['gym'], 60, { strength_minutes: 60, strength_start: '18:00' }), 4: D(['run'], 45), 6: D(['run'], 50) }),
+    habit: { strength: [[1, 60], [3, 60]] }, guided: [1, 3], scen: STANDARD },
   { key: 'P10', name: 'Vuelta tras lesión', race: '10K', level: 'regular', weeksToRace: 18, objective: '10K', experience: 'regular',
     availability: avail({ 2: D(['run'], 50), 4: D(['run'], 50), 7: D(['run'], 70) }), habit: { run: [[2, 40], [4, 40], [7, 60]] }, gapWeeks: 4, restriction: true,
     scen: [{ ...N, pain: 3, area: 'tendón de Aquiles' }, { ...N, pain: 2, area: 'tendón de Aquiles' }, { ...N, pain: 2, area: 'tendón de Aquiles' }, { ...N, pain: 1, area: 'tendón de Aquiles', releaseRestriction: true }, N, { ...N, pain: 3, area: 'tendón de Aquiles' }, { ...N, pain: 1, area: 'tendón de Aquiles' }, N] },
@@ -68,8 +72,10 @@ function seed(pr) {
     athlete_profiles: [{ athlete_id: A, availability: pr.availability, level: pr.level, experience_years: pr.level === 'nuevo' ? 0 : pr.level === 'experto' ? 10 : 4, objective: pr.objective, birth_date: '1988-04-10', restrictions: null }],
     training_weeks: [], workouts: [], daily_metrics: [], goals: [], macrocycles: [], mesocycles: [], training_zones: [], activities: [], manual_session_logs: [], seasons: [],
   };
-  // Historial previo: 6 semanas de hábito (con hueco final si vuelve de lesión).
-  for (let w = 6; w >= 1; w -= 1) {
+  // Historial previo: las 6 semanas ANTERIORES a la semana revisada de k=1 (START-7), que la ejecuta runProfile.
+  // Antes se sembraba también START-7 y luego se volvía a ejecutar el hábito: esa semana salía duplicada.
+  // Con hueco (vuelta de lesión), el hueco incluye la semana revisada de k=1.
+  for (let w = 7; w >= 2; w -= 1) {
     const monday = add(START, -7 * w);
     if (pr.gapWeeks && w <= pr.gapWeeks) continue;
     for (const [disc, list] of Object.entries(pr.habit)) for (const [dow, min] of list) {
@@ -84,7 +90,8 @@ function seed(pr) {
   let answers = null;
   if (pr.race) {
     const days = P.daysFromProfile({ availability: pr.availability });
-    const histMin = Object.values(pr.habit).flat().reduce((s, [, m]) => s + m, 0);
+    // Base de carrera semanal (solo carrera y trail; la bici o la fuerza no son minutos de carrera).
+    const histMin = ['run', 'trail'].flatMap(k => pr.habit[k] || []).reduce((s, [, m]) => s + m, 0);
     answers = { race: pr.race, race_date: add(START, 7 * pr.weeksToRace + 6), race_name: pr.objective, level: pr.level, long_day: [6, 5, 4, 3, 2, 1, 0].find(i => days[i].types.length) ?? 6, strength: pr.guided ? 0 : 1, start_date: START, days, history_minutes: pr.gapWeeks ? 0 : histMin };
     const st = P.buildStructure(answers);
     t.macrocycles.push({ id: `m-${pr.key}`, athlete_id: A, season_id: `s-${pr.key}`, name: pr.objective, start_date: st.start, end_date: st.end, ...P.macroPayload(answers, st, null) });
@@ -139,14 +146,13 @@ async function runProfile(pr) {
     // Disponibilidad: en la variación «loseDay» se pierde el primer día de carrera desde la semana objetivo.
     if (v.loseDay) { const prof = t.athlete_profiles[0]; const days = prof.availability.days.map(x => ({ ...x })); const i = days.findIndex(x => x.can_train && /run|trail|bike/.test(x.activity_types.join())); if (i >= 0) days[i] = { day: days[i].day, ...OFF }; prof.availability = { ...prof.availability, days }; }
     // Semana revisada.
-    if (k === 1) { if (pr.race) for (const [disc, list] of Object.entries(pr.habit)) void disc, void list; }
     if (prevWorkouts) {
       const wid = `pub-${pr.key}-${k}`;
       t.training_weeks.push({ id: wid, athlete_id: A, week_start: review, end_date: add(review, 6), status: 'published', title: 'Semana' });
       const ws = prevWorkouts.map(w => ({ ...w, id: id('w'), athlete_id: A, training_week_id: wid, guided: Boolean((w.blocks || []).find(b => b.type === 'runflow_meta' && b.guided_gym)) }));
       ws.forEach(w => t.workouts.push(w));
       execute(t, A, review, ws, v);
-    } else if (!pr.race || k === 1) executeHabit(t, A, review, pr, v);
+    } else if (!pr.race || k === 1) executeHabit(t, A, review, k === 1 && pr.gapWeeks ? { ...pr, habit: {} } : pr, v);
     // El PATCH del Supabase simulado no se aplica: el entrenador «resuelve» la restricción directamente en la fila.
     if (v.releaseRestriction) t.workout_templates.filter(r => r.category === restrictionsLib.CATEGORY).forEach(r => { const at = `${add(review, 6)}T10:00:00.000Z`; r.template_data = { ...r.template_data, status: 'resolved', updated_at: at, last_review: { note: 'Sin dolor: el entrenador la libera.', by: COACH, at } }; });
     const now = new Date(`${add(review, 6)}T19:00:00Z`);
@@ -166,7 +172,8 @@ async function runProfile(pr) {
   return { key: pr.key, name: pr.name, race: pr.race, rows };
 }
 
-(async () => {
+module.exports = { PROFILES, seed, START };
+if (require.main === module) (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const results = [];
   for (const pr of PROFILES) results.push(await runProfile(pr));

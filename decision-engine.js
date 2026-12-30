@@ -68,11 +68,15 @@ function blockSemanticIssues(w) {
 // Prioridad A/B marca una sesión clave, no siempre intensa: una tirada larga o un rodaje suave no son «intensidad».
 const EASY_TITLE = /easy|base run|rodaje|suave|long run|tirada|recovery|regenera/;
 const HARD_ZONE = /\bz\s*[4-7]\b|umbral|threshold|vo2|series|fuerte|hard|sprint/i;
-const metaOf = w => (Array.isArray(w && w.blocks) ? w.blocks : []).find(b => b && b.type === 'runflow_meta') || {};
+const F = require('./workout-facts.js');
+const metaOf = F.metaOf;
 function participationOf(w) { const v = (w && w.participation) || metaOf(w).participation || null; return ['adapted', 'pending_review', 'not_recommended'].includes(v) ? v : null; }
 function disciplineOf(w) {
   if (isStrength(w)) return 'strength';
-  if (metaOf(w).walk_run) return 'run'; // caminar y correr es carrera (cuentan sus minutos corriendo)
+  // El deporte manda sobre el título (como en el contexto): «Caminar y correr» con deporte Run es carrera.
+  const bySport = F.sportDiscipline(w.sport, w.title);
+  if (bySport === 'run' || bySport === 'trail') return bySport;
+  if (metaOf(w).walk_run || F.blockExposure(w).walk_run_pattern) return 'run';
   const t = norm(`${w.sport || ''} ${w.discipline || ''} ${w.type || ''} ${w.title || ''}`);
   if (/football|futbol|soccer|partido/.test(t)) return 'football';
   if (/ride|bike|bici|cycl/.test(t)) return 'bike';
@@ -82,30 +86,27 @@ function disciplineOf(w) {
   return String(w.sport || 'other').toLowerCase();
 }
 function plannedCost(w) {
-  if (metaOf(w).walk_run) return { kind: disciplineOf(w), hard: false, optional: Boolean(w.optional || metaOf(w).optional), walk_run: true };
   const kind = disciplineOf(w);
+  const fields = F.decisionFields(w);
   if (kind === 'strength') {
-    const rpe = Array.isArray(w.rpe_target) ? Math.max(...w.rpe_target) : (num(w.rpe_target) ?? P.expectedRpe(w));
+    const rt = fields.rpe_target;
+    const rpe = Array.isArray(rt) ? Math.max(...rt.map(Number)) : (num(rt) ?? P.expectedRpe(w));
     return { kind, hard: rpe !== null && rpe >= 7, rpe_target: rpe, intensity_known: rpe !== null, optional: Boolean(w.optional || metaOf(w).optional) };
   }
   const blocks = (Array.isArray(w.blocks) ? w.blocks : []).filter(b => b && b.type !== 'runflow_meta');
   const hardBlock = blocks.some(b => ['central', 'steady'].includes(b.type) && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`));
   const t = norm(`${w.type || ''} ${w.title || ''} ${w.summary || ''}`);
   const rpe = P.expectedRpe(w);
-  const hard = hardBlock || /fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || (['A', 'B'].includes(w.priority) && !EASY_TITLE.test(t) && P.isHardWorkout({ ...w, optional: false }));
-  return { kind, hard: Boolean(hard), optional: Boolean(w.optional || metaOf(w).optional) };
+  // Intensidad desde los bloques efectivos: un metadato de «caminar y correr» no esconde unas series Z5.
+  const walkRun = F.isWalkRun(w);
+  const hard = hardBlock || F.blockExposure(w).hard || (!walkRun && (/fartlek|series|intervalo|umbral|tempo|vo2|cuesta/.test(t) || (rpe !== null && rpe >= 7) || (['A', 'B'].includes(w.priority) && !EASY_TITLE.test(t) && P.isHardWorkout({ ...w, optional: false }))));
+  return { kind, hard: Boolean(hard), optional: fields.optional, ...(walkRun ? { walk_run: true } : {}) };
 }
 const IMPACT = ['run', 'trail', 'football'];
 // Clase dirigida: marca runflow_meta.guided_gym. Solo datos antiguos sin marca alguna se reconocen por el título.
 // La fuerza libre (en casa, RunFlow) nunca cubre una plaza de gimnasio.
-function isGuidedClass(w) {
-  if (!isStrength(w)) return false;
-  const meta = metaOf(w);
-  if (meta.guided_gym === true) return true;
-  if (meta.guided_gym === false || (Array.isArray(w.blocks) && w.blocks.some(b => b && b.type === 'runflow_meta'))) return false;
-  const t = norm(`${w.title || ''} ${w.summary || ''}`);
-  return /guiad|dirigid|gimnasio|clase/.test(t) && !/libre|casa|runflow/.test(t);
-}
+// Criterio único (workout-facts.guidedClassKind), el mismo que usa el contexto semanal.
+function isGuidedClass(w) { return F.guidedClassKind(w) === 'guided'; }
 const scopeCovers = (scope, kind) => scope.includes('all') || scope.includes(kind) || (scope.includes('impact') && IMPACT.includes(kind));
 
 // ---------- decisión ----------
@@ -380,6 +381,15 @@ function decide(signals, rules = DEFAULT_RULES) {
     constrain('NO_PROGRESSION', 'warn', ['run', 'trail'], `Una señal (${[...tolerance][0]}): mantener y vigilar, no progresar.`);
   }
 
+  // Exposición de carrera que no se puede determinar (p. ej. actividad sin vincular en semanas de caminar y correr):
+  // se dice y no se progresa automáticamente.
+  const unknownExposure = num((s.history || {}).exposure_unknown_units) || 0;
+  if (unknownExposure > 0) {
+    reason('EXPOSURE_UNCERTAIN', 'warn', `${unknownExposure} actividad(es) de carrera sin minutos corriendo determinables (no se sabe cuánto fue andando): la referencia no las cuenta y no se progresa automáticamente.`);
+    ask('¿Esas salidas fueron de caminar y correr o de carrera continua? ¿Cuántos minutos corrió?');
+    constrain('NO_PROGRESSION', 'warn', ['run', 'trail'], 'Exposición de carrera incierta: aclarar antes de subir.');
+  }
+
   // Temporada: el plan teórico no es tolerancia real (RF-02).
   const plannedRun = num(s.plan && s.plan.planned_run_minutes);
   const recentRun = num(s.history && s.history.avg_run_minutes);
@@ -539,7 +549,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
       const minutes = num(w.planned_duration_min);
       if (minutes === null || minutes !== num(reservation.duration_min)) add('FIXED_COMMITMENT_CHANGED', 'block', `${ref.date}: la clase reservada dura ${reservation.duration_min} min y el plan pone ${minutes ?? 'sin duración'}${part ? ` (participación ${part})` : ''}. Se conservan día, hora y duración; adaptar o no asistir se marca en la participación, sin recortar la reserva.`, { workout: ref });
     }
-    const wTime = w.start_time || w.time_local || metaOf(w).start_local || null;
+    const wTime = F.decisionFields(w).start_local;
     if (reservation && reservation.start_local && wTime && String(wTime).slice(0, 5) !== String(reservation.start_local).slice(0, 5)) {
       add('FIXED_COMMITMENT_CHANGED', 'block', `${ref.date}: la clase reservada es a las ${String(reservation.start_local).slice(0, 5)} y el plan la pone a las ${String(wTime).slice(0, 5)}.`, { workout: ref });
     }
@@ -565,6 +575,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     perDayKind.set(key, (perDayKind.get(key) || 0) + (num(w.planned_duration_min) || 0));
     if (!commitment) extraByKind.set(key, (extraByKind.get(key) || 0) + (num(w.planned_duration_min) || 0));
     blockSemanticIssues(w).forEach(issue => add(issue.code, 'block', issue.text, { workout: ref }));
+    F.factConflicts(w).forEach(issue => add(issue.code, 'block', issue.text, { workout: ref }));
   });
   // Reservas que el plan ha quitado (también un plan vacío explícito, p. ej. clear_week).
   for (const r of res) {
@@ -610,15 +621,24 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     const first = P.WALK_RUN_STEPS[0];
     list.filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w))).forEach((w, i) => {
       const ref = { index: i, date: w.workout_date || null, title: w.title || null };
-      if (!metaOf(w).walk_run) add('DEBUT_CONTINUOUS_RUN', 'block', `${ref.date || ''} «${ref.title || 'Carrera'}»: empieza de cero y la sesión es de carrera continua (${num(w.planned_duration_min) ?? '?'} min). Primero, caminar y correr.`, { workout: ref });
+      if (!F.isWalkRun(w)) add('DEBUT_CONTINUOUS_RUN', 'block', `${ref.date || ''} «${ref.title || 'Carrera'}»: empieza de cero y la sesión es de carrera continua (${num(w.planned_duration_min) ?? '?'} min). Primero, caminar y correr.`, { workout: ref });
       else if (runMinutesOf(w) > first.run_minutes) add('DEBUT_RUN_ABOVE_PROTOCOL', 'block', `${ref.date || ''} «${ref.title}»: ${runMinutesOf(w)} min corriendo; para empezar, como mucho ${first.run_minutes} (${first.reps} × ${first.run}').`, { workout: ref });
     });
   } else if (exposure && referenceRunMinutes !== null && referenceRunMinutes !== undefined && noIncrease) {
     // Orden explícita de no progresar (cualquier gravedad): sin margen. El margen solo vale para un «mantener» sin esa orden.
     const strict = Boolean(c('NO_PROGRESSION'));
     const margin = strict ? 1 : ((decision.rules || {}).hold_volume_margin || 1.1);
-    const limit = Math.round(Math.max(referenceRunMinutes, 1) * margin);
-    if (exposure > limit) add('VOLUME_ABOVE_TOLERANCE', 'block', `El plan permite ${exposure} min de carrera (incluidos opcionales) frente a ${referenceRunMinutes} min tolerados recientes; límite ${limit} min (${strict ? 'límite estricto, sin margen' : `mantener, margen ×${margin}`}) con la progresión bloqueada.`, { exposure, reference: referenceRunMinutes, limit, strict });
+    let limit = Math.round(Math.max(referenceRunMinutes, 1) * margin);
+    // Protocolo de caminar y correr (según los BLOQUES): sin orden de no progresar, se permite el paso siguiente del
+    // protocolo, no un porcentaje. Con orden de no progresar (cumplimiento, dolor, vuelta…) no hay paso extra.
+    const runSessions = list.filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w)));
+    const protocolWeek = runSessions.length > 0 && runSessions.every(F.isWalkRun) && (num((sg.history || {}).walk_minutes_in_running) || 0) > 0;
+    let protocolStep = null;
+    if (!strict && protocolWeek) {
+      protocolStep = P.WALK_RUN_STEPS.map(x => x.run_minutes * P.WALK_RUN_DAYS).find(m => m > referenceRunMinutes) ?? null;
+      if (protocolStep !== null) limit = Math.max(limit, protocolStep);
+    }
+    if (exposure > limit) add('VOLUME_ABOVE_TOLERANCE', 'block', `El plan permite ${exposure} min de carrera (incluidos opcionales) frente a ${referenceRunMinutes} min tolerados recientes; límite ${limit} min (${strict ? 'límite estricto, sin margen' : protocolStep !== null ? `siguiente paso del protocolo de caminar y correr` : `mantener, margen ×${margin}`}) con la progresión bloqueada.`, { exposure, reference: referenceRunMinutes, limit, strict });
   }
   const status = reasons.some(r => r.severity === 'block') ? 'block' : reasons.some(r => r.severity === 'warn') ? 'warn' : 'pass';
   return { structural: structuralOk === null ? 'not_run' : structuralOk ? 'pass' : 'fail', sporting: status, reasons, actions, ruleset_version: RULESET_VERSION };
@@ -689,8 +709,8 @@ function recentRunReference(hist, review, extra = {}, rules = DEFAULT_RULES) {
   return Math.max(last || 0, activeAvg || 0);
 }
 // Exposición de carrera que el plan PERMITE (obligatorias + opcionales).
-// Caminar y correr: solo cuentan los minutos corriendo (runflow_meta.run_minutes), no los de andar.
-const runMinutesOf = w => (metaOf(w).walk_run && num(metaOf(w).run_minutes) !== null ? num(metaOf(w).run_minutes) : (num(w.planned_duration_min) || 0));
+// Minutos corriendo según los BLOQUES efectivos (no según runflow_meta): solo los bloques de andar los rebajan.
+const runMinutesOf = w => F.runExposureOf(w).run;
 function runExposure(workouts) {
   return (workouts || []).filter(Boolean).filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w))).reduce((t, w) => t + runMinutesOf(w), 0);
 }
@@ -721,11 +741,15 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
         : (c.season && c.season.guided) || /10k|5k|media|maraton|carrera|correr|run/.test(goalNorm) ? 'running' : 'unknown');
   let consistent = 0;
   for (let i = hist.length - 1; i >= 0 && (hist[i].units || 0) > 0; i -= 1) consistent += 1;
-  const withRun = hist.filter(w => (w.running_minutes || 0) > 0);
+  // Semanas con carrera: cuenta la actividad aunque sus minutos corriendo no se puedan determinar.
+  const withRun = hist.filter(w => (w.running_minutes || 0) > 0 || (w.running_duration_minutes || 0) > 0);
   const byDisc = {};
   if (hist.length && (c.history || {}).coverage !== 'unknown') {
     for (const k of ['run', 'trail', 'bike', 'football', 'strength', 'walk']) byDisc[k] = Math.round(hist.reduce((t, w) => t + (num((w.by_discipline_minutes || {})[k]) || 0), 0) / hist.length);
   }
+  const reviewExec = ((review.summary || {}).executed) || {};
+  const exposureUnknown = hist.reduce((t, w) => t + (num(w.running_exposure_unknown_units) || 0), 0) + (num(reviewExec.running_exposure_unknown_units) || 0);
+  const walkInRunning = hist.reduce((t, w) => t + (num(w.running_walk_minutes) || 0), 0) + (num(reviewExec.running_walk_minutes) || 0);
   const loadOf = s => { const list = units.filter(u => (s.unit_ids || []).includes(u.unit_id) && num(u.load_observed) !== null); return list.length ? list.reduce((t, u) => t + num(u.load_observed), 0) : null; };
   const sessions = (review.sessions || []).filter(x => x.feedback && x.feedback.rpe !== null && x.feedback.rpe !== undefined).map(x => ({ ref: x.workout_id, date: x.date, discipline: x.discipline, label: x.title, minutes: x.executed_minutes, planned_minutes: x.planned && x.planned.minutes, rpe: x.feedback.rpe, rpe_expected_max: x.planned && x.planned.rpe_expected_max, pain: x.feedback.pain, load_planned: x.planned && x.planned.load, load_actual: loadOf(x) }));
   // Unidades realizadas sin sesión prevista (fútbol, registros sueltos) con RPE/dolor.
@@ -770,7 +794,9 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     reservations: fixed.filter(x => x.kind === 'guided_strength').map(x => ({ date: x.date, kind: x.kind, duration_min: x.duration_min, start_local: x.start_local || null, status: x.status, gap_kind: x.gap_kind || null, required: x.required })),
     availability: ((c.availability || {}).target_days || []).map(d => ({ date: d.date, status: d.status, minutes: d.minutes, sports: d.sports, double: d.double })),
     football: { program_detected: programDetected, confirmed_units: footballUnits, scheduled, match_confirmed: scheduled.some(x => x.kind === 'match') ? true : null },
-    history: { recent_run_minutes: recentRunReference(hist, review, extra), avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length },
+    history: { recent_run_minutes: recentRunReference(hist, review, extra), avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length,
+      // Minutos de carrera = minutos CORRIENDO; lo andado dentro de caminar y correr va aparte.
+      run_minutes_basis: 'minutos corriendo efectivos (bloques del plan vinculado); sin andar', walk_minutes_in_running: Math.round(walkInRunning), exposure_unknown_units: exposureUnknown },
     intensity_sources: hrDomains.length ? [{ method: 'minutos por zonas de pulso (Z1-Z2 / Z3 / Z4+)', values: hrDomains[hrDomains.length - 1].intensity_min, source: 'Intervals (pulso)' }] : [],
     zones,
     recovery: extra.recovery || recoveryStatus(c.recovery),
@@ -819,5 +845,5 @@ async function previewBatch(ids, readOne, { retries = 1, timeoutMs = 20000 } = {
 module.exports = {
   SCHEMA_VERSION, ENGINE_VERSION, RULESET_VERSION, DEFAULT_RULES, MODES, DECISIONS,
   TOLERANCE_CODES, INTENSITY_BLOCKS, addDaysIso, recoveryStatus, recentRunReference, returnGuidance, runExposure,
-  mode, decide, sportingCheck, blockSemanticIssues, plannedCost, disciplineOf, participationOf, signalsFromWeeklyContext, previewBatch, recoveryGood,
+  mode, decide, sportingCheck, blockSemanticIssues, plannedCost, disciplineOf, participationOf, signalsFromWeeklyContext, previewBatch, recoveryGood, isGuidedClass,
 };

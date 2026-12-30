@@ -530,7 +530,8 @@
   function walkRunSession(stepIndex, date, maxMinutes) {
     const base = WALK_RUN_STEPS[stepIndex];
     let reps = base.reps;
-    const total = r => 10 + r * (base.run + base.walk) - (base.walk && r ? base.walk : 0);
+    // Igual que cuentan los bloques (cada repetición lleva su recuperación andando): duración prevista = bloques.
+    const total = r => 10 + r * (base.run + base.walk);
     while (reps > 1 && maxMinutes && total(reps) > maxMinutes) reps -= 1;
     const runMin = reps * base.run;
     const fmt = v => String(v).replace('.', ',');

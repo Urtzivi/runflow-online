@@ -882,6 +882,7 @@ function safeStringArray(value, maxItems = 30, maxLength = 120) {
     : [];
 }
 
+const WorkoutFacts = require('./workout-facts.js');
 function normaliseWorkout(item, athleteId, weekStart, index) {
   const source = item && typeof item === 'object' ? item : {};
   const sport = sanitiseText(source.sport || 'Run', 40);
@@ -894,7 +895,8 @@ function normaliseWorkout(item, athleteId, weekStart, index) {
     summary: sanitiseText(source.summary, 3000),
     structured_description: sanitiseText(source.structured_description || source.summary, 10000),
     planned_load: numberOrNull(source.planned_load, 0, 1000) || 0,
-    blocks: Array.isArray(source.blocks) ? source.blocks.slice(0, 30) : [],
+    // Lo único que se guarda son los bloques: hora, RPE objetivo, participación y opcional pasan a runflow_meta.
+    blocks: WorkoutFacts.foldDecisionFields(source, Array.isArray(source.blocks) ? source.blocks.slice(0, 30) : []).slice(0, 31),
   };
 
   if (['A', 'B', 'C'].includes(source.priority)) workout.priority = source.priority;
