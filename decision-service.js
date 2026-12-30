@@ -13,7 +13,8 @@ const restrictionsLib = require('./coach-restrictions');
 function mondayOf(iso) { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
 // Minutos de carrera = solo run/trail obligatorios (un paseo o la bici no son carrera). El resto, por disciplina.
 const minutesByDiscipline = workouts => (workouts || []).filter(w => w && !DE.plannedCost(w).optional).reduce((m, w) => { const k = DE.disciplineOf(w); m[k] = (m[k] || 0) + (Number(w.planned_duration_min) || 0); return m; }, {});
-const runMinutes = workouts => { const m = minutesByDiscipline(workouts); return (m.run || 0) + (m.trail || 0); };
+// Minutos de carrera del plan: en caminar y correr solo cuentan los minutos corriendo.
+const runMinutes = workouts => DE.runExposure(workouts);
 
 /*
  * deps: { db, authorize(athleteId), coachId, now(), runZones(athleteId), serviceVersion, timezone, mode }

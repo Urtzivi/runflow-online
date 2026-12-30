@@ -503,6 +503,65 @@
   const LONG_SHARE = 0.35; // regla 10: la tirada larga, como mucho el 35 % del tiempo de la semana
   const HARD_SHARE = { nuevo: 0.15, regular: 0.2, experto: 0.2 }; // regla 9: 80/20
   const hardMinutes = row => Math.max(0, (row.minutes || 0) - (row.warmup || 0) - (row.cooldown || 0));
+  // ---------- Debut: caminar y correr (nivel inicial con poca o ninguna base de carrera) ----------
+  // Pasos provisionales (criterio deportivo, revisable): repeticiones × (min corriendo + min andando).
+  // Del paso 0 (6 × 1' + 2') a correr 30' seguidos. Calentamiento y vuelta a la calma andando (5' + 5').
+  const WALK_RUN_STEPS = [[6, 1, 2], [8, 1, 1.5], [6, 2, 2], [5, 3, 2], [4, 4, 2], [4, 5, 2], [3, 7, 2], [3, 8, 1.5], [2, 12, 2], [2, 15, 1], [1, 25, 0], [1, 30, 0]]
+    .map(([reps, run, walk], step) => ({ step, reps, run, walk, run_minutes: reps * run }));
+  const WALK_RUN_DAYS = 3;          // sesiones por semana, con al menos un día de descanso entre ellas
+  const WALK_RUN_MAX_BASE = 90;     // min/semana de carrera por debajo de los cuales un nivel inicial empieza caminando y corriendo
+  const walkRunStartStep = historyMinutes => {
+    const perSession = (Number(historyMinutes) || 0) / WALK_RUN_DAYS;
+    let start = 0;
+    WALK_RUN_STEPS.forEach(st => { if (st.run_minutes <= perSession) start = st.step; });
+    return start;
+  };
+  // Paso de una semana: el de partida + semanas de construcción anteriores; en descarga/recuperación, uno menos.
+  function walkRunStep(answers, structure, week) {
+    if (answers.level !== 'nuevo' || (Number(answers.history_minutes) || 0) >= WALK_RUN_MAX_BASE) return null;
+    const weeks = structure.weeks || [];
+    const idx = weeks.indexOf(week) >= 0 ? weeks.indexOf(week) : weeks.findIndex(w => w.start === week.start);
+    const built = weeks.slice(0, Math.max(0, idx)).filter(w => !['deload', 'recovery'].includes(w.type)).length;
+    const start = walkRunStartStep(answers.history_minutes);
+    let step = start + built;
+    if (['deload', 'recovery'].includes(week.type)) step = Math.max(start, step - 1);
+    return step < WALK_RUN_STEPS.length - 1 ? step : null; // al llegar a 30' seguidos, plan normal
+  }
+  function walkRunSession(stepIndex, date, maxMinutes) {
+    const base = WALK_RUN_STEPS[stepIndex];
+    let reps = base.reps;
+    const total = r => 10 + r * (base.run + base.walk) - (base.walk && r ? base.walk : 0);
+    while (reps > 1 && maxMinutes && total(reps) > maxMinutes) reps -= 1;
+    const runMin = reps * base.run;
+    const fmt = v => String(v).replace('.', ',');
+    const central = base.walk
+      ? { type: 'central', name: `${reps} × (${fmt(base.run)}' correr + ${fmt(base.walk)}' andar)`, repetitions: reps, work_value: base.run, work_unit: 'min', recovery_value: base.walk, recovery_unit: 'min', recovery_kind: 'walk', target: 'Z2 (correr muy suave, poder hablar)', recovery_target: 'andar' }
+      : { type: 'steady', name: `${runMin}' corriendo seguido, muy suave`, duration_min: runMin, target: 'Z2 (poder hablar)' };
+    const minutes = Math.round(total(reps));
+    return {
+      sport: 'Run', is_strength: false,
+      title: base.walk ? `Caminar y correr · ${reps}×(${fmt(base.run)}' + ${fmt(base.walk)}')` : `Correr ${runMin}' seguido · suave`,
+      priority: 'C', workout_date: date, planned_duration_min: minutes,
+      planned_load: Math.round(LS.fromRpe(minutes, 3, 'Run')),
+      session_objective: 'Empezar a correr sin lesionarse: alternar correr suave y andar.', adaptation_target: 'Walk-Run',
+      summary: `Caminar y correr · ${runMin} min corriendo de ${minutes} · RPE 3-4`,
+      structured_description: [
+        'Calentamiento: 5\' andando a buen paso.',
+        `Bloque principal: ${central.name}. Corre tan suave que puedas hablar; andar es parte del entrenamiento.`,
+        'Vuelta a la calma: 5\' andando.',
+        'Ha ido bien si: terminas con ganas de más y sin molestias al día siguiente.',
+        'Si cuesta demasiado: repite este paso la semana que viene.',
+      ].join('\n'),
+      blocks: [
+        { type: 'warmup', duration_min: 5, target: 'andar', kind: 'walk' },
+        central,
+        { type: 'cooldown', duration_min: 5, target: 'andar', kind: 'walk' },
+        { type: 'runflow_meta', library_id: null, guided_plan: true, walk_run: true, walk_run_step: stepIndex, run_minutes: runMin, walk_minutes: minutes - runMin },
+      ],
+      runflow_library_id: null,
+    };
+  }
+
   function buildWeekSessions(answers, structure, week, libraryRows) {
     const rows = (libraryRows || []).map(libRow).filter(row => row.id && row.name);
     const race = structure.race, level = structure.level, phase = PHASES[week.phase];
@@ -517,6 +576,7 @@
     }
     const trainDays = allDays.filter(runsOn);
     if (!trainDays.length) return [];
+    const walkRun = walkRunStep(answers, structure, week);
     const phaseWeeks = structure.weeks.filter(item => item.phase === week.phase);
     const progress = phaseWeeks.length > 1 ? phaseWeeks.indexOf(week) / (phaseWeeks.length - 1) : 0.5;
     const used = new Set();
@@ -534,7 +594,7 @@
     const longDay = daysUsable.find(day => day.day === Number(answers.long_day)) || daysUsable.slice().sort((a, b) => b.minutes - a.minutes)[0];
     const quietWeek = ['recovery', 'competition'].includes(week.type);
     const plan = new Map();
-    if (longDay && !quietWeek && week.phase !== 'taper') {
+    if (walkRun === null && longDay && !quietWeek && week.phase !== 'taper') {
       const family = race.trail && allowTrail(longDay) ? 'Long Trail' : 'Long Run';
       // Si la carrera es más larga que la típica de su tipo, la tirada larga puede crecer (hasta +40 %).
       const longCap = Math.round((race.longCap || 100) * Math.min(1.4, Math.max(1, course.km / race.distance_km)));
@@ -554,6 +614,7 @@
     if (['recovery', 'competition'].includes(week.type)) qualityCount = week.type === 'competition' ? 1 : 0;
     if (week.type === 'deload') qualityCount = Math.min(qualityCount, 1);
     if (week.phase === 'prep' && answers.level === 'nuevo') qualityCount = 0;
+    if (walkRun !== null) qualityCount = 0;
     // Regla 13: los 2 días siguientes a una carrera de preparación no llevan series.
     const afterRace = day => (answers.other_races || []).some(r => r.date && r.date < dateOf(day.day) && dateOf(day.day) <= addDays(r.date, 2));
     // Fuerza de la semana y días en los que cabe, según dónde caigan las sesiones duras.
@@ -621,7 +682,7 @@
 
     // 3) El resto, rodajes fáciles (los más cortos en descarga/vuelta)
     const easyMinutes = Math.max(25, Math.round((week.minutes - [...plan.values()].reduce((s, p) => s + p.row.minutes, 0)) / Math.max(1, daysUsable.length - plan.size)));
-    daysUsable.filter(day => !plan.has(day.day)).forEach(day => {
+    daysUsable.filter(day => walkRun === null && !plan.has(day.day)).forEach(day => {
       const limit = Math.min(day.minutes, easyMinutes + 5);
       const family = ['recovery', 'deload'].includes(week.type) || week.phase === 'taper' ? 'Recovery' : 'Easy';
       const row = pickRow(rows, runFilter(day, r => r.family === family), 1, 5, limit, new Set())
@@ -666,6 +727,17 @@
       }
       sessions.push(session);
     });
+
+    // 3b) Debut: caminar y correr, como mucho 3 días y nunca dos seguidos.
+    if (walkRun !== null) {
+      const chosenDays = [];
+      for (const day of daysUsable.slice().sort((a, b) => a.day - b.day)) {
+        if (chosenDays.length >= WALK_RUN_DAYS) break;
+        if (chosenDays.some(other => Math.abs(other.day - day.day) < 2)) continue;
+        chosenDays.push(day);
+      }
+      chosenDays.forEach(day => sessions.push(walkRunSession(walkRun, dateOf(day.day), Number(day.minutes) || null)));
+    }
 
     // 4) Fuerza, periodizada con los bloques de carrera
     const chosen = strengthDaysFor(qualityDays);
@@ -789,7 +861,8 @@
       session_objective: sp.goal, adaptation_target: sp.families.join(', '),
       summary: `Fuerza · ${sp.name} · Con el entrenador del gimnasio · ${sp.effort}${afterRun ? ' · Después de correr, no antes' : ''}`,
       structured_description: lines.join('\n'),
-      blocks: [{ type: 'runflow_meta', library_id: null, guided_plan: true, guided_gym: true }],
+      blocks: [{ type: 'runflow_meta', library_id: null, guided_plan: true, guided_gym: true, ...(day.strength_start ? { start_local: day.strength_start } : {}) }],
+      ...(day.strength_start ? { start_time: day.strength_start } : {}),
       runflow_library_id: null,
     };
   }
@@ -827,6 +900,8 @@
     const extraMinutes = Number(stored.extra_minutes) > 0 ? Math.round(Number(stored.extra_minutes)) : 0;
     day.strength_minutes = strengthMinutes;
     day.gym = gym;
+    // Hora de la clase dirigida (ficha): se conserva tal cual; si no consta, no se inventa.
+    if (gym && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(stored.strength_start || ''))) day.strength_start = String(stored.strength_start);
     if (stored.double_session === true && others.length && extraMinutes) {
       day.double = true;
       day.extra = { types: others, minutes: extraMinutes };
@@ -1493,7 +1568,7 @@
   }
 
   return {
-    courseOf, courseText,
+    courseOf, courseText, WALK_RUN_STEPS, WALK_RUN_DAYS, WALK_RUN_MAX_BASE, walkRunStartStep, walkRunStep, walkRunSession,
     applySeasonAdjustments, verifySeason, verifyWeek, isHardWorkout, AGENT_MAX_CHANGE,
     historyFromActivities, weekAdvice, adjustWeek, adjustNote, readAdjust, expectedRpe, ADJUST, ADJUST_PREFIX,
     DAYS, DAYS_SHORT, PHASES, RACES, LEVELS, WEEK_TYPES, REASONS, MARKER, STRENGTH, EQUIPMENT, STRENGTH_RULES, ACTIVITIES,

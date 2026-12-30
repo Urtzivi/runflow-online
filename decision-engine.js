@@ -72,6 +72,7 @@ const metaOf = w => (Array.isArray(w && w.blocks) ? w.blocks : []).find(b => b &
 function participationOf(w) { const v = (w && w.participation) || metaOf(w).participation || null; return ['adapted', 'pending_review', 'not_recommended'].includes(v) ? v : null; }
 function disciplineOf(w) {
   if (isStrength(w)) return 'strength';
+  if (metaOf(w).walk_run) return 'run'; // caminar y correr es carrera (cuentan sus minutos corriendo)
   const t = norm(`${w.sport || ''} ${w.discipline || ''} ${w.type || ''} ${w.title || ''}`);
   if (/football|futbol|soccer|partido/.test(t)) return 'football';
   if (/ride|bike|bici|cycl/.test(t)) return 'bike';
@@ -81,6 +82,7 @@ function disciplineOf(w) {
   return String(w.sport || 'other').toLowerCase();
 }
 function plannedCost(w) {
+  if (metaOf(w).walk_run) return { kind: disciplineOf(w), hard: false, optional: Boolean(w.optional || metaOf(w).optional), walk_run: true };
   const kind = disciplineOf(w);
   if (kind === 'strength') {
     const rpe = Array.isArray(w.rpe_target) ? Math.max(...w.rpe_target) : (num(w.rpe_target) ?? P.expectedRpe(w));
@@ -94,6 +96,16 @@ function plannedCost(w) {
   return { kind, hard: Boolean(hard), optional: Boolean(w.optional || metaOf(w).optional) };
 }
 const IMPACT = ['run', 'trail', 'football'];
+// Clase dirigida: marca runflow_meta.guided_gym. Solo datos antiguos sin marca alguna se reconocen por el título.
+// La fuerza libre (en casa, RunFlow) nunca cubre una plaza de gimnasio.
+function isGuidedClass(w) {
+  if (!isStrength(w)) return false;
+  const meta = metaOf(w);
+  if (meta.guided_gym === true) return true;
+  if (meta.guided_gym === false || (Array.isArray(w.blocks) && w.blocks.some(b => b && b.type === 'runflow_meta'))) return false;
+  const t = norm(`${w.title || ''} ${w.summary || ''}`);
+  return /guiad|dirigid|gimnasio|clase/.test(t) && !/libre|casa|runflow/.test(t);
+}
 const scopeCovers = (scope, kind) => scope.includes('all') || scope.includes(kind) || (scope.includes('impact') && IMPACT.includes(kind));
 
 // ---------- decisión ----------
@@ -221,15 +233,32 @@ function decide(signals, rules = DEFAULT_RULES) {
   if (a.is_minor === true && (tolerance.size || recentPain.length || painHistory.length)) ask('Confirmar con el entrenador o la familia cómo se encuentra antes de cambiar nada.');
 
   // 6) Interrupción de la carrera (RF-01).
+  // Se distinguen tres casos: vuelta tras interrupción (había carrera y paró), debut (empieza de cero)
+  // e historial de carrera desconocido (no hay carreras en el periodo leído y no consta que empiece).
   const runner = ['running', 'trail', 'run'].includes(a.mode);
   const gap = num(s.days_since_last_run_as_of);
+  const returnBlock = why => {
+    constrain('NO_INTENSITY_RETURN', 'block', ['run', 'trail', 'bike', 'football'], why);
+    constrain('NO_PROGRESSION', 'block', ['run', 'trail'], why);
+  };
   if (runner && gap !== null && gap >= R.interruption_days) {
-    reason('RECENT_INTERRUPTION', 'warn', `${gap} días sin carrera confirmada (última ${s.last_run_date}).`);
+    const g = returnGuidance(s, R);
+    reason('RECENT_INTERRUPTION', 'warn', `${gap} días sin carrera confirmada (última ${s.last_run_date}): vuelta tras interrupción aunque no haya restricción formal.`, { return_guidance: g });
     facts.push({ metric: 'days_since_last_confirmed_run', value: gap, unit: 'días naturales', source: 'contexto canónico', observed_at: s.as_of });
     tolerance.add('RECENT_INTERRUPTION');
+    returnBlock(`Vuelta tras ${gap} días sin correr: sin intensidad y sin superar ${Math.round(g.reference_fraction * 100)} % de su volumen habitual hasta confirmar cómo responde (${g.factors.join('; ')}).`);
+    ask('¿Por qué dejó de correr (lesión, enfermedad, viaje, otra actividad)? ¿Hizo otra actividad mientras tanto?');
+  } else if (runner && gap === null && a.debut === true) {
+    reason('DEBUT', 'info', 'Empieza a correr desde cero: protocolo de caminar y correr; la referencia es el protocolo, no un historial que no existe.');
   } else if (runner && gap === null && a.history_coverage && a.history_coverage !== 'unknown') {
-    reason('RECENT_INTERRUPTION', 'warn', 'Ninguna carrera confirmada en el periodo leído.');
+    const h = s.history || {};
+    const noRunHistory = !(num(h.avg_run_minutes) > 0) && !(num((h.minutes_by_discipline || {}).run) > 0) && !(num(h.weeks_with_data) > 0);
+    reason('RECENT_INTERRUPTION', 'warn', noRunHistory ? 'Ninguna carrera confirmada en el periodo leído: no consta si es una vuelta o un debut.' : 'Ninguna carrera confirmada en el periodo leído.');
     tolerance.add('RECENT_INTERRUPTION');
+    if (noRunHistory) {
+      returnBlock('Sin carrera confirmada en el periodo leído: sin intensidad ni progresión hasta saber de dónde parte.');
+      ask('¿Cuándo corrió por última vez y cuánto corría entonces?');
+    }
   }
 
   // 7) Esfuerzo real frente al previsto: etiqueta «ligera» no hace ligera una sesión RPE 8-9.
@@ -307,6 +336,12 @@ function decide(signals, rules = DEFAULT_RULES) {
     if (num(adh.pct) < R.min_adherence_pct) lows.push(`${done}/${due} obligatorias (${adh.pct} %)`);
     if (num(adh.volume_pct) !== null && num(adh.volume_pct) < R.min_volume_pct) lows.push(`${adh.volume_pct} % de los minutos previstos`);
     if (num(adh.key_missed) !== null && num(adh.key_missed) > R.key_sessions_missed_max) lows.push(`${adh.key_missed} sesión(es) clave sin hacer`);
+    // Obligatorias sin confirmar: aunque se llegue al mínimo, se aclaran antes de progresar.
+    if (!lows.length && unconf > 0) {
+      reason('ADHERENCE_UNCONFIRMED', 'warn', `${unconf} sesión(es) obligatoria(s) sin confirmar: se aclara antes de progresar.`);
+      ask('¿Hizo las sesiones que aparecen sin registro?');
+      constrain('NO_PROGRESSION', 'warn', ['all'], 'Sesiones obligatorias sin confirmar: aclarar antes de subir.');
+    }
     if (lows.length) {
       // Sin registro no es incumplimiento: si lo que falta es confirmar, se dice así.
       const onlyUnconfirmed = unconf > 0 && Math.round(((done + unconf) / due) * 100) >= R.min_adherence_pct && !(num(adh.key_missed) > R.key_sessions_missed_max);
@@ -450,7 +485,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
   // Emparejar cada reserva con UNA sesión de fuerza ese día (compromiso fijo); lo demás es exposición añadida.
   const commitmentOf = new Map();
   for (const r of res) {
-    const w = list.find(x => isStrength(x) && x.workout_date === r.date && !commitmentOf.has(x));
+    const w = list.find(x => isGuidedClass(x) && x.workout_date === r.date && !commitmentOf.has(x));
     if (w) commitmentOf.set(w, r);
   }
   // Igual con el programa de fútbol: cada entreno/partido/fuerza oficial se empareja con UNA sesión de ese día.
@@ -462,6 +497,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
   }
   // Exposición POTENCIAL por disciplina: también cuenta lo opcional (lo que el plan permite hacer).
   const perDayKind = new Map();
+  const extraByKind = new Map();
   let hardCount = 0;
   list.forEach((w, i) => {
     const cost = plannedCost(w);
@@ -486,6 +522,12 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
       actions.push({ type: 'retain_pending_review', workout: ref, note: 'Retirar del plan; no sustituir por otro trabajo intenso. Si el entrenador quiere, rodaje suave corto o descanso.' });
     }
     // Clase reservada con la tolerancia en revisión: participación explícita o esfuerzo previsto moderado.
+    // Fuerza exigente fuera de la clase (libre, en casa) con la tolerancia en revisión: también se revisa.
+    if (!reservation && kind === 'strength' && blockC('STRENGTH_EFFORT_ADAPTED') && !part) {
+      const rpeT = cost.rpe_target;
+      const demanding = rpeT === null || rpeT === undefined || rpeT >= ((decision.rules || {}).strength_demanding_rpe || 7);
+      if (demanding) add('STRENGTH_EFFORT_REVIEW', 'block', `${ref.date || ''} «${ref.title || 'Fuerza'}»: fuerza ${rpeT ? `a RPE ${rpeT}` : 'sin esfuerzo previsto'} con dolor o tolerancia en revisión. Adaptarla (participación o RPE moderado) o retirarla; no se sustituye por otro trabajo exigente.`, { workout: ref });
+    }
     if (reservation && c('STRENGTH_EFFORT_ADAPTED')) {
       if (!part && !(cost.rpe_target !== null && cost.rpe_target !== undefined && cost.rpe_target <= 6)) {
         add('STRENGTH_PARTICIPATION_REQUIRED', c('STRENGTH_EFFORT_ADAPTED').severity, `${ref.date} clase reservada: se conserva, pero hay que marcar la participación (adaptada, pendiente de revisión o no recomendada) o un RPE previsto ≤ 6. ${cost.rpe_target ? `Ahora pide RPE ${cost.rpe_target}.` : 'No consta el esfuerzo previsto.'}`, { workout: ref });
@@ -501,8 +543,9 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     if (reservation && reservation.start_local && wTime && String(wTime).slice(0, 5) !== String(reservation.start_local).slice(0, 5)) {
       add('FIXED_COMMITMENT_CHANGED', 'block', `${ref.date}: la clase reservada es a las ${String(reservation.start_local).slice(0, 5)} y el plan la pone a las ${String(wTime).slice(0, 5)}.`, { workout: ref });
     }
+    if (reservation && reservation.start_local && !wTime) add('FIXED_COMMITMENT_TIME_UNVERIFIED', 'block', `${ref.date}: la clase reservada es a las ${String(reservation.start_local).slice(0, 5)} y la sesión no indica hora: no se puede dar por verificada (no se inventa la hora).`, { workout: ref });
     if (reservation && cost.optional) add('RESERVATION_MADE_OPTIONAL', 'block', `${ref.date}: la clase reservada es obligatoria y el plan la marca como opcional. No asistir se marca en la participación (no recomendada / pendiente de revisión).`, { workout: ref });
-    if (!reservation && isStrength(w) && metaOf(w).guided_gym && res.some(r => r.date === w.workout_date)) add('RESERVATION_DUPLICATED', 'block', `${ref.date}: clase dirigida duplicada ese día; la reserva es una sola.`, { workout: ref });
+    if (!reservation && isGuidedClass(w) && res.some(r => r.date === w.workout_date)) add('RESERVATION_DUPLICATED', 'block', `${ref.date}: clase dirigida duplicada ese día; la reserva es una sola.`, { workout: ref });
     // Carga complementaria con restricción de no aumentar: cualquier sesión que no sea compromiso fijo ni del deporte principal.
     if (!commitment && blockC('NO_SUPPLEMENTAL_INCREASE') && !primary.includes(kind)) {
       add('SUPPLEMENTAL_LOAD_BLOCKED', 'block', `${ref.date || ''} «${ref.title || 'Sesión'}» (${kind}${cost.optional ? ', opcional' : ''}): carga complementaria añadida con una restricción de no aumentar.`, { workout: ref });
@@ -520,6 +563,7 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     }
     const key = kind;
     perDayKind.set(key, (perDayKind.get(key) || 0) + (num(w.planned_duration_min) || 0));
+    if (!commitment) extraByKind.set(key, (extraByKind.get(key) || 0) + (num(w.planned_duration_min) || 0));
     blockSemanticIssues(w).forEach(issue => add(issue.code, 'block', issue.text, { workout: ref }));
   });
   // Reservas que el plan ha quitado (también un plan vacío explícito, p. ej. clear_week).
@@ -527,6 +571,17 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
     if (![...commitmentOf.values()].includes(r)) add('FIXED_COMMITMENT_MISSING', 'block', `${r.date}: la clase reservada no está en el plan. Se conserva siempre (día y duración); no asistir o adaptarla se marca explícitamente, no se borra.`);
   }
   // Ámbitos con «no aumentar»: exposición prevista frente a la confirmada reciente, por disciplina.
+  // Prohibición global de aumentar (p. ej. dolor ≥ 3): exposición por disciplina (sin compromisos fijos) frente a lo confirmado.
+  const globalNo = c('NO_PROGRESSION');
+  if (globalNo && globalNo.severity === 'block' && (globalNo.scope || []).includes('all')) {
+    const base = (sg.history || {}).minutes_by_discipline || {};
+    for (const [k, planned] of extraByKind) {
+      if (['run', 'trail'].includes(k) || !planned) continue; // carrera: límite de volumen propio
+      const ref = num(base[k]);
+      if (ref === null) add('EXPOSURE_UNVERIFIABLE', 'block', `${k}: ${planned} min previstos y no hay exposición reciente confirmada para comprobar que no aumenta.`);
+      else if (planned > ref) add('EXPOSURE_INCREASE_BLOCKED', 'block', `${k}: ${planned} min previstos (incluidos opcionales) frente a ${ref} min/semana confirmados, con la orden de no aumentar carga.`);
+    }
+  }
   const scoped = c('NO_INCREASE_SCOPE');
   if (scoped && scoped.severity === 'block') {
     const ref = (sg.history || {}).minutes_by_discipline || {};
@@ -549,8 +604,18 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
   // Límite estricto (transición, vuelta, dolor, restricción, reevaluar): sin margen. «Mantener» normal: margen configurable.
   const exposure = Math.max(num(plannedRunMinutes) || 0, runExposure(list));
   const noIncrease = decision && decision.decision !== 'increase';
-  if (exposure && referenceRunMinutes !== null && referenceRunMinutes !== undefined && noIncrease) {
-    const strict = blockC('NO_PROGRESSION');
+  const debut = Boolean((sg.athlete || {}).debut) || (decision && (decision.reason_codes || []).includes('DEBUT'));
+  if (debut) {
+    // Debut: la referencia es el protocolo de caminar y correr (primer paso), no un historial que no existe.
+    const first = P.WALK_RUN_STEPS[0];
+    list.filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w))).forEach((w, i) => {
+      const ref = { index: i, date: w.workout_date || null, title: w.title || null };
+      if (!metaOf(w).walk_run) add('DEBUT_CONTINUOUS_RUN', 'block', `${ref.date || ''} «${ref.title || 'Carrera'}»: empieza de cero y la sesión es de carrera continua (${num(w.planned_duration_min) ?? '?'} min). Primero, caminar y correr.`, { workout: ref });
+      else if (runMinutesOf(w) > first.run_minutes) add('DEBUT_RUN_ABOVE_PROTOCOL', 'block', `${ref.date || ''} «${ref.title}»: ${runMinutesOf(w)} min corriendo; para empezar, como mucho ${first.run_minutes} (${first.reps} × ${first.run}').`, { workout: ref });
+    });
+  } else if (exposure && referenceRunMinutes !== null && referenceRunMinutes !== undefined && noIncrease) {
+    // Orden explícita de no progresar (cualquier gravedad): sin margen. El margen solo vale para un «mantener» sin esa orden.
+    const strict = Boolean(c('NO_PROGRESSION'));
     const margin = strict ? 1 : ((decision.rules || {}).hold_volume_margin || 1.1);
     const limit = Math.round(Math.max(referenceRunMinutes, 1) * margin);
     if (exposure > limit) add('VOLUME_ABOVE_TOLERANCE', 'block', `El plan permite ${exposure} min de carrera (incluidos opcionales) frente a ${referenceRunMinutes} min tolerados recientes; límite ${limit} min (${strict ? 'límite estricto, sin margen' : `mantener, margen ×${margin}`}) con la progresión bloqueada.`, { exposure, reference: referenceRunMinutes, limit, strict });
@@ -624,8 +689,10 @@ function recentRunReference(hist, review, extra = {}, rules = DEFAULT_RULES) {
   return Math.max(last || 0, activeAvg || 0);
 }
 // Exposición de carrera que el plan PERMITE (obligatorias + opcionales).
+// Caminar y correr: solo cuentan los minutos corriendo (runflow_meta.run_minutes), no los de andar.
+const runMinutesOf = w => (metaOf(w).walk_run && num(metaOf(w).run_minutes) !== null ? num(metaOf(w).run_minutes) : (num(w.planned_duration_min) || 0));
 function runExposure(workouts) {
-  return (workouts || []).filter(Boolean).filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w))).reduce((t, w) => t + (num(w.planned_duration_min) || 0), 0);
+  return (workouts || []).filter(Boolean).filter(w => !isStrength(w) && ['run', 'trail'].includes(disciplineOf(w))).reduce((t, w) => t + runMinutesOf(w), 0);
 }
 function signalsFromWeeklyContext(ctx, extra = {}) {
   const c = ctx || {};
@@ -689,6 +756,8 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
       objective: goalName, experience: ath.level || (ath.experience_years !== null && ath.experience_years !== undefined ? `${ath.experience_years} años` : null),
       availability_configured: Boolean((c.availability || {}).configured), history_coverage: (c.history || {}).coverage || 'unknown', watch_connected: ath.intervals_status === 'connected',
       restrictions_known: restrictionsText !== null || structured.length || extra.restrictions_confirmed_none ? true : null,
+      // Debut: nivel inicial y ninguna carrera confirmada en todo el periodo leído.
+      debut: NOVICE.test(norm(ath.level || (ath.experience_years === 0 ? 'nuevo' : ''))) && !withRun.length && !lc.last_confirmed_run_date,
     },
     days_since_last_run_as_of: lc.days_since_last_confirmed_as_of ?? lc.days_since_last_run ?? null,
     last_run_date: lc.last_confirmed_run_date || null,
@@ -698,7 +767,7 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     current_issues: cons.current_issues || null,
     restrictions: [...structured, ...(restrictionsText ? [{ id: 'ficha', text: restrictionsText, scope: ['unclassified'], active: true, no_increase: false, source: 'ficha (texto libre)' }] : [])],
     restrictions_status: extra.restrictions_status || 'ok',
-    reservations: fixed.filter(x => x.kind === 'guided_strength').map(x => ({ date: x.date, kind: x.kind, duration_min: x.duration_min, status: x.status, gap_kind: x.gap_kind || null, required: x.required })),
+    reservations: fixed.filter(x => x.kind === 'guided_strength').map(x => ({ date: x.date, kind: x.kind, duration_min: x.duration_min, start_local: x.start_local || null, status: x.status, gap_kind: x.gap_kind || null, required: x.required })),
     availability: ((c.availability || {}).target_days || []).map(d => ({ date: d.date, status: d.status, minutes: d.minutes, sports: d.sports, double: d.double })),
     football: { program_detected: programDetected, confirmed_units: footballUnits, scheduled, match_confirmed: scheduled.some(x => x.kind === 'match') ? true : null },
     history: { recent_run_minutes: recentRunReference(hist, review, extra), avg_run_minutes: withRun.length ? Math.round(withRun.reduce((t, w) => t + w.running_minutes, 0) / hist.length) : (hist.length && (c.history || {}).coverage === 'ok' ? 0 : null), minutes_by_discipline: byDisc, consistent_weeks: consistent, weeks_with_data: withRun.length },
@@ -710,6 +779,12 @@ function signalsFromWeeklyContext(ctx, extra = {}) {
     transition: extra.transition || null,
     plan: extra.plan || null,
   };
+  // Vuelta tras interrupción (sin restricción formal): la referencia es la de vuelta, no la media de antes.
+  const gapDays = num(out.days_since_last_run_as_of);
+  if (gapDays !== null && gapDays >= DEFAULT_RULES.interruption_days && !out.recently_released.length) {
+    const g = returnGuidance(out);
+    out.history.recent_run_minutes = recentRunReference(hist, review, { recently_released: [{ interruption: true }], return_reference_fraction: g.reference_fraction });
+  }
   // Vuelta: ventana individual (nivel, duración, causa, actividad alternativa); fuera de ella ya no es «vuelta».
   if (out.recently_released.length) {
     const g = returnGuidance(out);

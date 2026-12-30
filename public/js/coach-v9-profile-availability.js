@@ -108,6 +108,9 @@
         <label>Minutos de fuerza
           <span class="v9h-minutes"><input type="number" min="10" max="240" step="5" data-v9h-strength-minutes value="${strengthMinutes}"><i>min</i></span>
         </label>
+        <label data-v9h-strength-start-wrap class="${gym ? '' : 'hidden'}">Hora de la clase
+          <input type="time" step="300" data-v9h-strength-start value="${/^\d{2}:\d{2}$/.test(String(stored.strength_start || '')) ? stored.strength_start : ''}">
+        </label>
         <label class="v9h-double"><input type="checkbox" data-v9h-double ${extra.double ? 'checked' : ''} ${others.length ? '' : 'disabled'}><span>Puede doblar<small>RunFlow propondrá una salida regenerativa opcional solo cuando ayude</small></span></label>
       </div>
     </div>`;
@@ -119,13 +122,14 @@
   ));
   const rowExtra = row => ({
     strengthMinutes: q('[data-v9h-strength-minutes]', row)?.value || '',
+    strengthStart: q('[data-v9h-strength-start]', row)?.value || '',
     double: Boolean(q('[data-v9h-double]', row)?.checked),
   });
 
   function strengthRuleText(modes, minutes, extra) {
     const gym = modes.includes('gym');
     const others = otherTypes(modes).map(item => MODES[item].toLowerCase());
-    const strength = `${gym ? 'Fuerza guiada en gimnasio' : 'Fuerza libre (RunFlow)'}${extra.strengthMinutes ? ` ${extra.strengthMinutes} min` : ''}`;
+    const strength = `${gym ? 'Fuerza guiada en gimnasio' : 'Fuerza libre (RunFlow)'}${extra.strengthMinutes ? ` ${extra.strengthMinutes} min` : ''}${gym && extra.strengthStart ? ` a las ${extra.strengthStart}` : ''}`;
     if (!others.length) return `${strength}. Ese día no hace nada más.`;
     if (extra.double) return `${strength}. Puede doblar: si ayuda a la preparación, RunFlow propone una salida regenerativa opcional (${others.join(' o ')}${minutes ? `, hasta ${minutes} min` : ''}).`;
     if (gym) return 'Con fuerza guiada en gimnasio no hará otra cosa: marca “Puede doblar” si además puede ' + others.join(' o ') + ', o desmarca el resto.';
@@ -160,6 +164,8 @@
       return {
         ...base,
         strength_minutes: strengthMinutes,
+        // Hora de la clase dirigida: solo con gimnasio guiado y en formato HH:MM; vacía = no consta (no se inventa).
+        strength_start: clean.includes('gym') && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(extra.strengthStart || '')) ? extra.strengthStart : null,
         extra_minutes: otherMinutes,
         double_session: double,
         // Doblar es siempre una salida regenerativa (suave) y opcional.
@@ -297,7 +303,7 @@
       row.dataset.v9hDefined = 'yes';
       refreshRow(row);
     }));
-    qa('[data-v9h-minutes],[data-v9h-strength-minutes],[data-v9h-double],[data-v9h-strength-kind]', card).forEach(input => {
+    qa('[data-v9h-minutes],[data-v9h-strength-minutes],[data-v9h-strength-start],[data-v9h-double],[data-v9h-strength-kind]', card).forEach(input => {
       input.addEventListener(input.type === 'number' ? 'input' : 'change', () => refreshRow(input.closest('[data-v9h-day]')));
     });
     q('#v9hSaveAvailability').onclick = save;
@@ -310,6 +316,7 @@
     const others = otherTypes(choices);
     const panel = q('[data-v9h-strength]', row);
     panel.classList.toggle('hidden', !strength);
+    q('[data-v9h-strength-start-wrap]', row)?.classList.toggle('hidden', !choices.includes('gym'));
     q('[data-v9h-minutes-label]', row).textContent = strength ? 'Otra actividad' : 'Tiempo máximo';
     minutes.disabled = !choices.length || (strength && !others.length);
     if (minutes.disabled) minutes.value = '';

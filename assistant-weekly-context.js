@@ -187,6 +187,7 @@ function availabilityDay(date, prof, exceptions) {
     minutes: unavailable ? 0 : (num(stored && stored.max_minutes) > 0 ? num(stored.max_minutes) : null),
     sports, guided_gym: listed.includes('gym'), free_strength: listed.includes('strength'),
     strength_minutes: num(stored && stored.strength_minutes) > 0 ? num(stored.strength_minutes) : null,
+    strength_start: listed.includes('gym') && /^([01]\d|2[0-3]):[0-5]\d$/.test(String((stored && stored.strength_start) || '')) ? String(stored.strength_start) : null,
     double, exception,
   };
 }
@@ -205,7 +206,7 @@ function reservations(days, workouts, activeIssue) {
     if (!day.guided_gym) continue;
     const r = {
       date: day.date, iso_weekday: day.iso_weekday, kind: 'guided_strength', required: true,
-      start_local: null, duration_min: day.strength_minutes, source: 'athlete_profiles.availability',
+      start_local: day.strength_start || null, duration_min: day.strength_minutes, source: 'athlete_profiles.availability',
       can_double: Boolean(day.double && day.double.allowed),
       optional_extra: day.double && day.double.allowed ? { types: day.double.types, max_minutes: day.double.max_minutes, required: false } : null,
       matched_workout_id: null, matched_by: null, plan_state: null, status: 'missing_from_plan', conflicts: [], questions: [],
@@ -230,6 +231,9 @@ function reservations(days, workouts, activeIssue) {
       r.matched_workout_id = String(w.id); r.matched_by = by; r.plan_state = w._plan_state || null;
       r.status = 'covered';
       if (isOptionalWorkout(w)) r.conflicts.push({ type: 'optional', detail: 'La clase está como opcional en el calendario y es obligatoria en la ficha.' });
+      const wTime = w.start_time || metaBlock(w).start_local || null;
+      if (r.start_local && wTime && String(wTime).slice(0, 5) !== r.start_local) r.conflicts.push({ type: 'time_changed', detail: `La clase es a las ${r.start_local} y el calendario la pone a las ${String(wTime).slice(0, 5)}.` });
+      if (r.start_local && !wTime) r.conflicts.push({ type: 'time_missing', detail: `La clase es a las ${r.start_local} y la sesión no indica hora.` });
       const planned = num(w.planned_duration_min);
       if (r.duration_min !== null && planned !== null && planned < r.duration_min) r.conflicts.push({ type: 'shortened', detail: `En el calendario ${planned} min; la ficha dice ${r.duration_min}.` });
     }

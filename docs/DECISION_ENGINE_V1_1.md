@@ -116,3 +116,17 @@ Criterios: `scripts/test-v11-p0-criterios.cjs` (motor) y `scripts/test-v11-p0-cr
 7. **Zonas**: a los 28 días `ZONES_REVIEW_DUE` (informativo). Solo se pide confirmar (y no se usan ritmos exactos) si no hay evidencia reciente coherente, si el umbral estimado difiere > 5 % o si las fuentes no coinciden. Sin caducidad automática.
 8. **«Sin restricciones»** en la web del entrenador (ficha › Salud y objetivos): fecha, autor, nota, caducidad (84 días), anulación por restricción nueva, historial. `public/js/coach-restrictions-status.js`.
 9. **Umbrales** centralizados; la tirada larga suave sigue sin contar como sesión intensa.
+
+## Revisión independiente del PR #202 (ruleset `2026-12-30.p0-sim3`)
+
+Prueba independiente: `scripts/test-runflow-pr202-revision.cjs` (sin cambios; 3/12 → 12/12). Integración: `scripts/test-v11-p0-pr202-e2e.cjs`.
+
+1. **Hora de la clase**: ficha (`strength_start`, campo «Hora de la clase» con gimnasio guiado) → días del motor → clase generada (`start_time` + `runflow_meta.start_local`) → contexto (`fixed_commitments[].start_local`, conflictos `time_changed` / `time_missing`) → señales → verificador. Sin hora en la ficha no se inventa.
+2. Reserva con hora y sesión sin hora: `FIXED_COMMITMENT_TIME_UNVERIFIED` (no pasa como verificada).
+3. Solo una clase dirigida (`runflow_meta.guided_gym`) cubre la reserva; la fuerza libre o en casa no (queda `FIXED_COMMITMENT_MISSING`). Datos antiguos sin marca: solo por título de clase/gimnasio, nunca «libre»/«casa».
+4. Cualquier `NO_PROGRESSION` (también el aviso por cumplimiento) elimina el margen del 10 %.
+5. Obligatorias sin confirmar: `ADHERENCE_UNCONFIRMED` aunque se llegue al 80 %.
+6. Con dolor ≥ 3, la fuerza exigente fuera de la clase (RPE ≥ 7 o sin esfuerzo previsto) pide revisión: `STRENGTH_EFFORT_REVIEW`.
+7. Prohibición global de aumentar: exposición por disciplina (bici, paseo, fuerza no reservada…) frente a lo confirmado.
+8. **Debut**: nivel inicial con < 90 min/semana de base → protocolo de caminar y correr (`WALK_RUN_STEPS`, 3 días no seguidos, calentamiento y vuelta andando, minutos corriendo y andando separados en `runflow_meta`). Paso de partida según la base (0 → 6 × 1'/2'; 45 min → 5 × 3'/2'), un paso por semana de construcción, en descarga se repite. El verificador cuenta solo los minutos corriendo; en debut (sin carrera previa) la referencia es el primer paso del protocolo y la carrera continua se bloquea (`DEBUT_CONTINUOUS_RUN`).
+9. **Vuelta, debut e historial desconocido**: ≥ 14 días sin correr con carrera previa → vuelta (sin intensidad, sin progresión, referencia de vuelta) aunque no haya restricción formal; nivel inicial sin carrera → `DEBUT`; sin carrera en el periodo y sin indicio de debut → se pregunta y no hay intensidad.
