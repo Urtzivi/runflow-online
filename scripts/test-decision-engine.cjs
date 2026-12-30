@@ -29,7 +29,7 @@ const planA = [
 ];
 const signalsA = () => ({
   ...BASE, athlete_id: 'alias-A',
-  athlete: { mode: 'trail', is_minor: false, objective: 'Trail de montaña', experience: 'regular', availability_configured: true, history_coverage: 'ok', watch_connected: true, restrictions_known: true },
+  athlete: { mode: 'trail', mode_confirmed: true, is_minor: false, objective: 'Trail de montaña', experience: 'regular', availability_configured: true, history_coverage: 'ok', watch_connected: true, restrictions_known: true },
   days_since_last_run_as_of: 29, last_run_date: '2026-12-01',
   recent_sessions: [
     { ref: 's1', date: '2026-12-22', discipline: 'strength', label: 'Fuerza ligera', minutes: 60, rpe: 8, rpe_expected_max: 5, pain: 0 },
@@ -60,7 +60,12 @@ test('RF-T01 · corredor A: decisión reassess, fartlek retenido sin sustituto d
   assert.match(blocked[0].text, /Fartlek/);
   const retain = check.actions.find(x => x.type === 'retain_pending_review');
   assert.match(retain.note, /no sustituir por otro trabajo intenso/);
-  assert.equal(check.actions.filter(x => x.type === 'keep_reservation_adapt_effort').length, 3, 'las 3 clases se conservan con esfuerzo adaptado');
+  assert.equal(check.reasons.filter(r => r.code === 'STRENGTH_PARTICIPATION_REQUIRED').length, 3, 'las 3 clases se conservan, pero piden participación explícita');
+  assert.equal(check.reasons.find(r => r.code === 'STRENGTH_PARTICIPATION_REQUIRED').severity, 'block', 'no basta con un aviso');
+  // Con la participación marcada (adaptada / pendiente de revisión) y sin el fartlek, la semana pasa.
+  const fixed = planA.filter(w => !/Fartlek/.test(w.title)).map(w => (w.is_strength ? { ...w, rpe_target: undefined, blocks: [{ type: 'runflow_meta', guided_gym: true, participation: 'adapted' }] } : w));
+  const ok = DE.sportingCheck({ workouts: fixed, decision: d, reservations: s.reservations, explicitPlan: true });
+  assert.ok(!ok.reasons.some(r => ['INTENSITY_BLOCKED', 'STRENGTH_PARTICIPATION_REQUIRED', 'FIXED_COMMITMENT_MISSING'].includes(r.code)), JSON.stringify(ok.reasons.map(r => r.code)));
   assert.ok(!check.reasons.some(r => r.code === 'FIXED_COMMITMENT_MISSING'));
   assert.ok(check.reasons.some(r => r.code === 'OPTIONAL_DOUBLE_NOT_ADVISED'), 'el doble opcional no se empuja');
   assert.ok(check.reasons.some(r => r.code === 'VOLUME_ABOVE_TOLERANCE'));
@@ -74,7 +79,7 @@ test('RF-T01 · si el plan quita una clase reservada, el verificador lo bloquea'
 });
 
 test('RF-T04 · 40 min cumplidos pero RPE 6 (previsto 3-4) y carga 57 frente a 36: cambio de estímulo, sin progresar; métodos de intensidad por separado', () => {
-  const d = DE.decide({ ...BASE, athlete: { mode: 'running', objective: '10K', experience: 'recreativa', availability_configured: true, history_coverage: 'ok' },
+  const d = DE.decide({ ...BASE, athlete: { mode: 'running', objective: '10K', experience: 'recreativa', availability_configured: true, history_coverage: 'ok', restrictions_known: true, is_minor: false },
     days_since_last_run_as_of: 2,
     recent_sessions: [{ ref: 'b1', date: '2026-12-28', discipline: 'run', label: 'Rodaje suave', minutes: 40, planned_minutes: 40, rpe: 6, rpe_expected_max: 4, load_planned: 36, load_actual: 57 }],
     intensity_sources: [{ method: 'minutos por zonas de pulso', values: { easy: 30, mid: 9, hard: 0 }, source: 'historial' }, { method: 'propósito de la sesión (análisis)', values: { tempo_threshold_pct: 70 }, source: 'análisis de sesión' }],
@@ -86,10 +91,10 @@ test('RF-T04 · 40 min cumplidos pero RPE 6 (previsto 3-4) y carga 57 frente a 3
 });
 
 test('RF-T05 · futbolista menor: 270 min conocidos + 2 unidades sin duración, antecedente visible, sin partido inventado ni carga añadida', () => {
-  const s = { ...BASE, athlete: { mode: 'football', is_minor: true, objective: 'Fútbol', experience: 'club', availability_configured: true, history_coverage: 'partial', restrictions_known: true },
+  const s = { ...BASE, athlete: { mode: 'football', mode_confirmed: true, is_minor: true, objective: 'Fútbol', experience: 'club', availability_configured: true, history_coverage: 'partial', restrictions_known: true },
     restrictions: [{ id: 'r1', text: 'Fútbol habitual si no duele; no aumentar carga complementaria', scope: ['supplemental_load'], active: true, no_increase: true, source: 'entrenador v1' }],
     pain: { recent: [], history: [{ date: '2026-12-10', pain: 5, area: 'rodilla', context: 'strength', status: 'antecedent_to_confirm' }] },
-    football: { program_present: true, confirmed_units: 6, scheduled: [{ date: '2027-01-04', kind: 'football_training', minutes: 90 }, { date: '2027-01-05', kind: 'football_training', minutes: null }, { date: '2027-01-06', kind: 'football_training', minutes: 90 }, { date: '2027-01-07', kind: 'football_training', minutes: 90 }, { date: '2027-01-08', kind: 'strength', minutes: null }], match_confirmed: null },
+    football: { program_detected: true, confirmed_units: 6, scheduled: [{ date: '2027-01-04', kind: 'football_training', minutes: 90 }, { date: '2027-01-05', kind: 'football_training', minutes: null }, { date: '2027-01-06', kind: 'football_training', minutes: 90 }, { date: '2027-01-07', kind: 'football_training', minutes: 90 }, { date: '2027-01-08', kind: 'strength', minutes: null }], match_confirmed: null },
     history: {}, recovery: { good: null } };
   const d = DE.decide(s);
   assert.equal(d.intervention.football_exposure.known_minutes, 270);
@@ -104,13 +109,20 @@ test('RF-T05 · futbolista menor: 270 min conocidos + 2 unidades sin duración, 
   assert.notEqual(d.decision, 'increase');
   assert.ok(d.questions_for_coach.some(q => /duran/.test(q)));
   assert.ok(d.questions_for_coach.some(q => /dolor/.test(q)));
-  const check = DE.sportingCheck({ workouts: [{ workout_date: '2027-01-09', sport: 'Strength', is_strength: true, title: 'Fuerza extra', planned_duration_min: 30 }], decision: d, reservations: [] });
+  const check = DE.sportingCheck({ workouts: [{ workout_date: '2027-01-09', sport: 'Strength', is_strength: true, title: 'Fuerza extra', planned_duration_min: 30 }], decision: d, reservations: [], signals: s });
   assert.ok(check.reasons.some(r => r.code === 'SUPPLEMENTAL_LOAD_BLOCKED'), 'añadir fuerza complementaria se bloquea');
+  // Revisión PR #201: un rodaje suave de 30 min también es carga complementaria para un futbolista.
+  const easy = DE.sportingCheck({ workouts: [{ workout_date: '2027-01-09', sport: 'Run', title: 'Rodaje suave', planned_duration_min: 30, blocks: [{ type: 'steady', name: 'Rodaje', duration_min: 30, target: 'Z2' }] }], decision: d, reservations: [], signals: s });
+  assert.equal(easy.sporting, 'block');
+  assert.ok(easy.reasons.some(r => r.code === 'SUPPLEMENTAL_LOAD_BLOCKED'));
+  // Lo del programa (compromisos) no cuenta como añadido.
+  const prog = DE.sportingCheck({ workouts: [{ workout_date: '2027-01-04', sport: 'Football', title: 'Entreno', planned_duration_min: 90 }], decision: d, reservations: [], signals: s });
+  assert.ok(!prog.reasons.some(r => r.code === 'SUPPLEMENTAL_LOAD_BLOCKED'));
 });
 
 test('RF-T06 · objetivo de senderismo con programa de fútbol: posible error a confirmar, sin escribir', () => {
   const d = DE.decide({ ...BASE, athlete: { mode: 'general_fitness', objective: 'Senderismo de montaña y un 4K', experience: null, availability_configured: true, history_coverage: 'unknown' },
-    football: { program_present: true, confirmed_units: 0, scheduled: [{ date: '2027-01-05', kind: 'football_training', minutes: 60 }], match_confirmed: null } });
+    football: { program_detected: true, confirmed_units: 0, scheduled: [{ date: '2027-01-05', kind: 'football_training', minutes: 60 }], match_confirmed: null } });
   assert.ok(has(d, 'PROFILE_MISMATCH'));
   assert.equal(d.data_status, 'needs_confirmation');
   assert.equal(d.decision, 'insufficient_data');
@@ -139,7 +151,7 @@ test('RF-T11 (P1, avance) · referencias antiguas o discrepantes: se muestran y 
 });
 
 test('RF-T14 · atleta preparado: puede progresar una sola dimensión con criterio de éxito y reevaluación', () => {
-  const d = DE.decide({ ...BASE, phase: 'base', athlete: { mode: 'running', objective: '10K', experience: 'regular', availability_configured: true, history_coverage: 'ok', restrictions_known: true },
+  const d = DE.decide({ ...BASE, phase: 'base', athlete: { mode: 'running', mode_confirmed: true, is_minor: false, objective: '10K', experience: 'regular', availability_configured: true, history_coverage: 'ok', restrictions_known: true },
     days_since_last_run_as_of: 2, recent_sessions: [{ date: '2026-12-28', discipline: 'run', label: 'Rodaje', minutes: 45, planned_minutes: 45, rpe: 3, rpe_expected_max: 4 }],
     pain: { recent: [], history: [] }, restrictions: [], history: { avg_run_minutes: 150, consistent_weeks: 4 }, recovery: { good: true } });
   assert.equal(d.decision, 'increase');

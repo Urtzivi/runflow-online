@@ -40,6 +40,41 @@ Rollback: `RUNFLOW_DECISION_ENGINE=off` o volver al commit anterior. Las restric
 
 `node --test scripts/test-v11-p0-regression.cjs scripts/test-decision-engine.cjs scripts/test-decision-engine-mcp.cjs` (datos sintéticos, reloj fijo). Más el resto de `scripts/test-*.cjs`.
 
+## Revisión del PR #201 (bloqueos corregidos)
+
+1. **Cambios de semana**: el verificador deportivo ya no pasa por `newFailures`. Se comprueba la semana
+   resultante (desde hoy). Una propuesta solo se guarda si no añade ningún bloqueo y quita alguno; aplicar
+   (modo directo) exige cero bloqueos. Al aprobar una propuesta guardada se revalida
+   (`POST /api/coach/assistant-proposals/:id/check` antes de escribir; `PATCH … approved` en modo `on`
+   devuelve 409 sin `sporting_review.note`). Restricciones y datos sin evaluar no se pueden saltar con nota.
+   `create_season_proposal` y `apply_football_plan` pasan también por el Decision Engine.
+2. **Restricciones fail-closed**: si no se pueden leer → `RESTRICTIONS_UNAVAILABLE` + `SOURCE_UNAVAILABLE`
+   (bloquea en `on`). «No aumentar» por ámbito compara minutos previstos con los confirmados por disciplina;
+   carga complementaria = todo lo que no es compromiso fijo ni deporte principal. Texto libre = no progresar.
+3. **Opcional no es ligero**: una sesión intensa opcional se bloquea igual. Una clase reservada con la
+   tolerancia en revisión necesita participación explícita (`runflow_meta.participation`: adapted,
+   pending_review, not_recommended) o RPE previsto ≤ 6.
+4. **RF-T06**: la modalidad confirmada no sale del programa sospechoso; `is_minor` desconocido sigue `null`
+   (`AGE_UNKNOWN`, sin progresión).
+5. **Fútbol**: la exposición sale de `target_week.days[].football` (entrenos, partidos y fuerza); RPE y dolor
+   de las unidades registradas cuentan.
+6. **Plan vacío / clear_week**: las clases reservadas se exigen siempre (tipo y duración ±10 min).
+
+Prioridad alta: minutos de carrera = solo run/trail (resto por disciplina); carga real desde `load_observed`;
+recuperación (sueño, VFC, pulso en reposo 7 d frente a 28 d); zonas Intervals frente a estimadas; mínimos de
+decisión (sin historial no hay prescripción automática); modo desconocido nunca da verde ni progresión;
+`get_decision_preview` en la credencial `weekly_read` (las credenciales creadas antes guardan su lista de
+herramientas: hay que crear una nueva para verla).
+
+### Piloto en sombra estrictamente de solo lectura
+
+- `RUNFLOW_ASSISTANT_WRITES=off`: el conector rechaza toda herramienta que no sea de lectura y toda escritura
+  REST del asistente (403). Leer sigue funcionando. Volver atrás = quitar la variable; no reabre nada que el
+  modo `on` del Decision Engine bloquee.
+- Usar la credencial `weekly_read` durante el piloto.
+- Guardar/publicar desde la web del entrenador (server.js) **no** pasa por el verificador deportivo: es la ruta
+  humana. Falta la interfaz para mostrar el resultado allí (pendiente, P1).
+
 ## Pendiente (no hecho)
 
 - P1: catálogo científico (`get_science_evidence`), perfiles de capacidad, metadatos de biblioteca, trail/ciclismo (RF-T12, T13, T16, T19 quedan como `todo`).

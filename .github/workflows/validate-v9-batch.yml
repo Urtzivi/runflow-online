@@ -62,6 +62,15 @@ on:
       - 'scripts/validate-v9-batch.mjs'
       - 'scripts/validate-v10-calendar-planner.mjs'
       - 'render.yaml'
+      - 'decision-engine.js'
+      - 'decision-service.js'
+      - 'coach-restrictions.js'
+      - 'assistant-weekly-context.js'
+      - 'assistant-week-edit.js'
+      - 'scripts/test-decision-engine*.cjs'
+      - 'scripts/test-v11-*.cjs'
+      - 'scripts/test-assistant-weekly-*.cjs'
+      - 'scripts/fake-postgrest.cjs'
       - '.github/workflows/validate-v9-batch.yml'
   workflow_dispatch:
 
@@ -123,6 +132,17 @@ jobs:
           node --test scripts/test-supabase-cache.cjs
           node --check assistant-football.js
           node --test scripts/test-assistant-football.cjs
+      - name: Test Decision Engine v1.1 (sombra) y regresiones P0
+        run: |
+          node --check decision-engine.js
+          node --check decision-service.js
+          node --check coach-restrictions.js
+          node --check assistant-weekly-context.js
+          node --test scripts/test-decision-engine.cjs
+          node --test scripts/test-decision-engine-mcp.cjs
+          node --test scripts/test-v11-p0-regression.cjs
+          node --test scripts/test-v11-p0-review-e2e.cjs
+          node --test scripts/test-assistant-weekly-context.cjs scripts/test-assistant-weekly-mcp.cjs scripts/test-assistant-weekly-e2e.cjs
       - name: Validate V9/V2 batch
         run: node scripts/validate-v9-batch.mjs
       - name: Check season calendar planner syntax
