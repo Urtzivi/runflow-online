@@ -3,7 +3,7 @@
 // Los marcados (C) son criterios deportivos PROVISIONALES (borrador P0): los fija el entrenador tras la revisión deportiva.
 // Cambiar un valor = subir RULESET_VERSION (queda en cada decisión: ruleset_version y rules).
 
-const RULESET_VERSION = '2026-12-30.p0-sim5';
+const RULESET_VERSION = '2026-12-31.p0-sim6'; // sim6: sesión mínima de caminar y correr y minutos del día en el protocolo (entrega 1)
 
 const DEFAULT_RULES = Object.freeze({
   // Interrupción y estímulo

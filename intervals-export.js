@@ -3,6 +3,7 @@
 // Limitaciones del formato (ver docs/DECISION_ENGINE_V1_1.md): no hay un objetivo «andar» propio; los tramos andando
 // se escriben como paso con indicación «Andar» y sin objetivo, en lugar de inventar un ritmo de carrera.
 const Facts = require('./workout-facts.js');
+const Seq = require('./public/js/session-sequence.js');
 function sanitiseText(value, max = 2000) { return String(value || '').trim().slice(0, max); }
 function numberOrNull(value, min = -Infinity, max = Infinity) { const n = Number(value); return Number.isFinite(n) && n >= min && n <= max ? n : null; }
 
@@ -56,31 +57,11 @@ function intervalsDurationToken(value, unit = 'm') {
 }
 
 function structuredWorkoutDurationMin(workout) {
+  // Secuencia común (public/js/session-sequence.js): la misma duración que el verificador y la app del atleta.
   if (!workout || String(workout.sport || 'Run') === 'Strength') return null;
-  const blocks = Array.isArray(workout.blocks) ? workout.blocks : [];
-  if (!blocks.length) return null;
-  let seconds = 0;
-  for (const block of blocks) {
-    if (!block || typeof block !== 'object') continue;
-    if (block.type === 'warmup' || block.type === 'cooldown') {
-      seconds += Math.max(0, Number(block.duration_min || 0)) * 60;
-    } else if (block.type === 'activation') {
-      const reps = Math.max(1, Math.round(Number(block.repetitions || 1)));
-      seconds += reps * (Math.max(0, Number(block.work_sec || 0)) + Math.max(0, Number(block.recovery_sec || 0)));
-    } else if (block.type === 'central') {
-      if (String(block.work_unit || 'm') === 'km') return null;
-      const reps = Math.max(1, Math.round(Number(block.repetitions || 1)));
-      const workFactor = String(block.work_unit || 'm') === 's' ? 1 : 60;
-      const recoveryFactor = String(block.recovery_unit || 'm') === 's' ? 1 : 60;
-      seconds += reps * Math.max(0, Number(block.work_value || 0)) * workFactor;
-      if (reps > 1) seconds += reps * Math.max(0, Number(block.recovery_value || 0)) * recoveryFactor;
-    } else if (block.type === 'steady') {
-      if (!block.duration_min && String(block.work_unit || 'm') === 'km') return null;
-      const factor = block.duration_min || String(block.work_unit || 'm') !== 's' ? 60 : 1;
-      seconds += Math.max(0, Number(block.duration_min || block.work_value || 0)) * factor;
-    }
-  }
-  return seconds > 0 ? Math.round((seconds / 60) * 100) / 100 : null;
+  const seq = Seq.sessionSequence(workout);
+  if (!seq.has_blocks || !seq.known || !(seq.total > 0)) return null;
+  return Math.round(seq.total * 100) / 100;
 }
 
 function compileIntervalsWorkoutDescription(workout) {
@@ -96,8 +77,7 @@ function compileIntervalsWorkoutDescription(workout) {
   };
   // Andar no es un ritmo de carrera: paso con indicación «Andar» y sin objetivo (no se inventa un «Z1 Pace»).
   const pushWalk = duration => { if (duration) lines.push(`- Andar ${duration}`); };
-  const isWalkBlock = block => block.kind === 'walk' || (/\b(andar|andando|caminar|caminando|walk)\b/i.test(`${block.target || ''} ${block.name || ''}`) && !/correr|trote|run/i.test(`${block.target || ''} ${block.name || ''}`));
-  const isWalkRecovery = block => block.recovery_kind === 'walk' || /\b(andar|andando|caminar|caminando|walk)\b/i.test(String(block.recovery_target || ''));
+  const isWalkBlock = Seq.blockIsWalk, isWalkRecovery = Seq.recoveryIsWalk;  // mismo gesto que la secuencia común
 
   blocks.forEach(block => {
     if (!block || typeof block !== 'object') return;

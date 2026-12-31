@@ -3,6 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const root = process.cwd();
 const syntaxFiles = [
@@ -43,7 +44,8 @@ const targetCompilerEnd=compilerFile.indexOf('function structuredWorkoutDuration
 const workoutCompilerStart=compilerFile.indexOf('function compileIntervalsWorkoutDescription');
 const workoutCompilerEnd=compilerFile.indexOf('function buildIntervalsEvent',workoutCompilerStart);
 if([targetCompilerStart,targetCompilerEnd,workoutCompilerStart,workoutCompilerEnd].some(index=>index<0))throw new Error('No se encuentra el compilador de sesiones para Intervals.');
-const compilerContext={};
+// El compilador usa la secuencia común de sesión (gesto andar/correr) desde la entrega 1 de la auditoría de arquitectura.
+const compilerContext=compilerFile===server?{}:{Seq:createRequire(import.meta.url)(path.join(root,'public/js/session-sequence.js'))};
 vm.runInNewContext(`
   const sanitiseText=(value,max=10000)=>String(value??'').slice(0,max);
   ${compilerFile.slice(targetCompilerStart,targetCompilerEnd)}

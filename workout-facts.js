@@ -10,6 +10,7 @@ const num = v => (v === null || v === undefined || v === '' ? null : (Number.isF
 const norm = v => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const r1 = v => Math.round(v * 10) / 10;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const Seq = require('./public/js/session-sequence.js');
 
 const realBlocks = w => (Array.isArray(w && w.blocks) ? w.blocks : []).filter(b => b && typeof b === 'object' && b.type !== 'runflow_meta');
 const metaOf = w => (Array.isArray(w && w.blocks) ? w.blocks : []).find(b => b && b.type === 'runflow_meta') || {};
@@ -46,32 +47,18 @@ function blockExposure(w) {
   blocks.forEach((b, i) => {
     const text = norm(`${b.target || ''} ${b.name || ''}`);
     const walkish = b.kind === 'walk' || (WALK.test(text) && !/correr|trote|run/.test(text));
-    if (b.type === 'warmup' || b.type === 'cooldown') {
-      const m = num(b.duration_min) || 0;
-      if (walkish) out.walk += m; else out.run += m;
-    } else if (b.type === 'activation') {
-      const reps = Math.max(1, Math.round(num(b.repetitions) || 1));
-      out.run += reps * ((num(b.work_sec) || 0) + (num(b.recovery_sec) || 0)) / 60;
-    } else if (b.type === 'steady') {
-      const m = num(b.duration_min) !== null ? num(b.duration_min) : minutesOf(b.work_value, b.work_unit);
-      if (m === null) out.known = false;
-      else if (walkish) out.walk += m; else out.run += m;
+    if (b.type === 'steady') {
       if (!walkish && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`)) { out.hard = true; out.hard_blocks.push(i); }
     } else if (b.type === 'central') {
-      const reps = Math.max(1, Math.round(num(b.repetitions) || 1));
-      const work = minutesOf(b.work_value, b.work_unit);
-      const rec = reps > 1 ? minutesOf(b.recovery_value, b.recovery_unit) : 0;
-      const workWalk = b.work_kind === 'walk';
-      const recWalk = b.recovery_kind === 'walk' || WALK.test(norm(b.recovery_target || ''));
-      if (work === null) out.known = false; else if (workWalk) out.walk += reps * work; else out.run += reps * work;
-      if (rec === null) out.known = false; else if (recWalk) out.walk += reps * rec; else out.run += reps * rec;
-      // Caminar y correr = repeticiones de carrera separadas por recuperaciones ANDANDO (al menos 2 y con duración).
-      if (!workWalk && recWalk && reps > 1 && rec > 0) out.walk_run_pattern = true;
-      if (!workWalk && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`)) { out.hard = true; out.hard_blocks.push(i); }
+      if (b.work_kind !== 'walk' && HARD_ZONE.test(`${b.target || ''} ${b.name || ''}`)) { out.hard = true; out.hard_blocks.push(i); }
     }
   });
-  out.run = r1(out.run); out.walk = r1(out.walk); out.total = r1(out.run + out.walk);
-  if (!out.known) { out.run = null; out.total = null; }
+  // Minutos y gesto: la secuencia común (la misma que usan la exportación y la app del atleta). Cada repetición lleva
+  // su recuperación, también la última y también con una sola repetición.
+  const seq = Seq.sessionSequence(w);
+  out.known = seq.known;
+  out.run = seq.known ? r1(seq.run) : null; out.walk = seq.known ? r1(seq.walk) : null; out.total = seq.known ? r1(seq.total) : null;
+  out.walk_run_pattern = Seq.isWalkRunSequence(seq);
   return out;
 }
 
@@ -169,33 +156,18 @@ function intensityProfile(w) {
 
 // Estructura de carrera: tramo continuo más largo corriendo y recuperaciones andando (para el protocolo de debut).
 function runStructure(w) {
-  let current = 0, longest = 0, recoveries = 0, minRecovery = null, known = true;
-  const flushWalk = m => { if (m > 0) { longest = Math.max(longest, current); current = 0; } };
-  for (const b of realBlocks(w)) {
-    const text = norm(`${b.target || ''} ${b.name || ''}`);
-    const walkish = b.kind === 'walk' || (WALK.test(text) && !/correr|trote|run/.test(text));
-    if (['warmup', 'cooldown', 'steady'].includes(b.type)) {
-      const m = b.type === 'steady' ? (num(b.duration_min) ?? minutesOf(b.work_value, b.work_unit)) : (num(b.duration_min) || 0);
-      if (m === null) { known = false; continue; }
-      if (walkish) flushWalk(m); else current += m;
-    } else if (b.type === 'activation') {
-      current += Math.max(1, Math.round(num(b.repetitions) || 1)) * ((num(b.work_sec) || 0) + (num(b.recovery_sec) || 0)) / 60;
-    } else if (b.type === 'central') {
-      const reps = Math.max(1, Math.round(num(b.repetitions) || 1));
-      const work = minutesOf(b.work_value, b.work_unit), rec = reps > 1 ? minutesOf(b.recovery_value, b.recovery_unit) : 0;
-      if (work === null || rec === null) { known = false; continue; }
-      const recWalk = b.recovery_kind === 'walk' || WALK.test(norm(b.recovery_target || ''));
-      for (let i = 0; i < reps; i += 1) {
-        if (b.work_kind === 'walk') flushWalk(work); else current += work;
-        if (rec > 0) {
-          if (recWalk) { flushWalk(rec); if (i < reps - 1) { recoveries += 1; minRecovery = minRecovery === null ? rec : Math.min(minRecovery, rec); } }
-          else current += rec;
-        }
-      }
-    }
+  // Sobre la secuencia común: andar corta el tramo de carrera. Recuperaciones «entre tramos» = las andando que van
+  // seguidas de otra repetición del mismo bloque (la de después de la última repetición no separa tramos).
+  const seq = Seq.sessionSequence(w);
+  let current = 0, longest = 0, recoveries = 0, minRecovery = null;
+  for (const s of seq.steps) {
+    if (s.gesture === 'walk') {
+      longest = Math.max(longest, current); current = 0;
+      if (s.role === 'recovery' && s.rep < s.reps - 1) { recoveries += 1; minRecovery = minRecovery === null ? s.minutes : Math.min(minRecovery, s.minutes); }
+    } else current += s.minutes;
   }
   longest = Math.max(longest, current);
-  return { known, longest_run_segment: r1(longest), walk_recoveries: recoveries, min_walk_recovery: minRecovery };
+  return { known: seq.known, longest_run_segment: r1(longest), walk_recoveries: recoveries, min_walk_recovery: minRecovery === null ? null : r1(minRecovery) };
 }
 
 // ---------- Exposición EJECUTADA y su calidad ----------
@@ -207,21 +179,12 @@ function runStructure(w) {
 const RULES = (() => { try { return require('./decision-rules.js').DEFAULT_RULES; } catch { return {}; } })();
 // Minutos corriendo y andando de los primeros `minutes` minutos de la sesión, en el orden previsto de sus bloques.
 function prefixExposure(w, minutes) {
+  // Mismo orden y mismos pasos que la secuencia común.
   let left = Math.max(0, num(minutes) || 0), run = 0, walk = 0;
-  const take = (m, isWalk) => { const t = Math.min(left, Math.max(0, m)); left -= t; if (isWalk) walk += t; else run += t; };
-  for (const b of realBlocks(w)) {
+  for (const s of Seq.sessionSequence(w).steps) {
     if (left <= 0) break;
-    const text = norm(`${b.target || ''} ${b.name || ''}`);
-    const walkish = b.kind === 'walk' || (WALK.test(text) && !/correr|trote|run/.test(text));
-    if (b.type === 'warmup' || b.type === 'cooldown') take(num(b.duration_min) || 0, walkish);
-    else if (b.type === 'steady') take(num(b.duration_min) ?? (minutesOf(b.work_value, b.work_unit) || 0), walkish);
-    else if (b.type === 'activation') take(Math.max(1, Math.round(num(b.repetitions) || 1)) * ((num(b.work_sec) || 0) + (num(b.recovery_sec) || 0)) / 60, false);
-    else if (b.type === 'central') {
-      const reps = Math.max(1, Math.round(num(b.repetitions) || 1));
-      const work = minutesOf(b.work_value, b.work_unit) || 0, rec = reps > 1 ? (minutesOf(b.recovery_value, b.recovery_unit) || 0) : 0;
-      const recWalk = b.recovery_kind === 'walk' || WALK.test(norm(b.recovery_target || ''));
-      for (let i = 0; i < reps && left > 0; i += 1) { take(work, b.work_kind === 'walk'); if (rec) take(rec, recWalk); }
-    }
+    const t = Math.min(left, s.minutes); left -= t;
+    if (s.gesture === 'walk') walk += t; else run += t;
   }
   return { run: r1(run), walk: r1(walk) };
 }

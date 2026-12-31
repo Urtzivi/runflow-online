@@ -250,6 +250,8 @@ async function weekBase(db, athleteId, weekStart, today) {
     advice: { decision: advice.decision, label: advice.label, why: advice.why, reasons: advice.reasons, has_data: advice.has_data, suggest_incident: advice.suggest_incident },
     workouts: sessions.map(workoutView),
     verification: P.verifyWeek({ weekStart: week.start, workouts: sessions, days: answers.days }),
+    // Lo que el generador no pudo resolver (p. ej. ningún día con tiempo para la sesión mínima): queda para revisión.
+    review: Array.isArray(sessions.review) ? sessions.review : [],
     note: 'Este es el plan base de RunFlow para la semana. Copia los blocks de cada sesión en create_week_proposal (Intervals se construye con ellos). Si lo cambias, mantén las reglas y explica el porqué en reason; create_week_proposal pasa el Verificador.',
   };
 }

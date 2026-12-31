@@ -473,7 +473,7 @@ function progressionDimension(s) {
  * fromDate: lo anterior (días pasados, sesiones protegidas) no se comprueba.
  * signals: los del Decision Engine (reservas, disponibilidad, fútbol, historial por disciplina, modo).
  */
-function sportingCheck({ workouts, decision, reservations, signals = null, structuralOk = null, plannedRunMinutes = null, referenceRunMinutes = null, explicitPlan = null, fromDate = null } = {}) {
+function sportingCheck({ workouts, decision, reservations, signals = null, structuralOk = null, plannedRunMinutes = null, referenceRunMinutes = null, explicitPlan = null, fromDate = null, planReview = null } = {}) {
   const from = fromDate || '0000-00-00';
   const list = (workouts || []).filter(Boolean).filter(w => !w.workout_date || String(w.workout_date) >= from);
   const explicit = explicitPlan === null ? list.length > 0 : Boolean(explicitPlan);
@@ -487,7 +487,9 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
   const mode = (sg.athlete || {}).mode || 'unknown';
   const primary = mode === 'football' ? ['football'] : mode === 'bike' ? ['bike'] : ['running', 'trail', 'run'].includes(mode) ? ['run', 'trail'] : [];
 
-  if (!explicit) return { structural: structuralOk === null ? 'not_run' : structuralOk ? 'pass' : 'fail', sporting: 'not_applicable', reasons, actions, note: 'No hay plan que comprobar (vista previa informativa).', ruleset_version: RULESET_VERSION };
+  // Lo que el generador no pudo resolver (no hay sesión válida que quepa): aviso con pregunta, nunca un plan aceptado sin más.
+  (Array.isArray(planReview) ? planReview : []).forEach(x => add(x.code || 'PLAN_REVIEW_REQUIRED', 'warn', x.text, { question: '¿Puede tener más tiempo ese día, u otro día con tiempo suficiente?', ...(x.date ? { workout: { date: x.date } } : {}) }));
+  if (!explicit) return { structural: structuralOk === null ? 'not_run' : structuralOk ? 'pass' : 'fail', sporting: reasons.length ? 'warn' : 'not_applicable', reasons, actions, note: 'No hay plan que comprobar (vista previa informativa).', ruleset_version: RULESET_VERSION };
 
   if (blockC('SOURCE_UNAVAILABLE')) add('SOURCE_UNAVAILABLE', 'block', 'Hay datos de seguridad sin evaluar (restricciones): no se guarda ni aplica nada hasta poder comprobarlos.');
   if (decision && decision.decision === 'insufficient_data') {

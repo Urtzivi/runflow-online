@@ -44,7 +44,7 @@
   document.documentElement.dataset.runflowAthleteUi = 'nueva-cara-1';
 
   const ZONE_COLOR = { 1: '#9DC1DD', 2: '#4F8FC0', 3: '#E3B341', 4: '#E07B39', 5: '#C8402F' };
-  const KIND_COLOR = { rest: '#D5D9D0', recovery: '#9DC1DD', easy: '#4F8FC0', long: '#2F6FA3', strength: '#7A5BB5', bike: '#5FA58C', walk: '#5FA58C', other: '#8A938C' };
+  const KIND_COLOR = { rest: '#D5D9D0', recovery: '#9DC1DD', easy: '#4F8FC0', long: '#2F6FA3', strength: '#7A5BB5', bike: '#5FA58C', walk: '#5FA58C', walkrun: '#4F8FC0', other: '#8A938C' };
   const kindColor = key => I.isHard(key) ? '#E07B39' : KIND_COLOR[key] || KIND_COLOR.other;
   const st = () => { try { return state; } catch { return null; } };
   const athlete = () => st()?.athlete || null;
@@ -110,7 +110,8 @@
     return `<div class="nc-profile" style="height:${height}px" aria-hidden="true">${segments.map(s => `<i style="flex:${Math.max(0.6, s.minutes)};height:${[0, 34, 50, 66, 82, 100][Math.min(5, s.zone || 2)]}%;background:${ZONE_COLOR[Math.min(5, s.zone || 2)]}"></i>`).join('')}</div>`;
   }
   function zonePill(plan) {
-    const zones = plan.segments.map(s => s.zone).filter(Boolean);
+    // Andar no es una zona de carrera: la etiqueta de zonas solo mira los tramos corriendo.
+    const zones = plan.segments.filter(s => s.gesture !== 'walk').map(s => s.zone).filter(Boolean);
     if (!zones.length) return '';
     const hi = Math.max(...zones), lo = Math.min(...zones);
     return `<span class="nc-pill nc-pill-z" style="--z:${ZONE_COLOR[hi]}">${lo === hi ? `Z${hi}` : `Z${lo}–Z${hi}`}</span>`;
@@ -165,7 +166,8 @@
     const key = I.classifySession(today);
     const info = I.SESSION_INFO[key];
     const meta = [];
-    const minutes = num(today.planned_duration_min) || (plan.total ? Math.round(plan.total) : null);
+    // La misma cifra que el gráfico y el detalle (secuencia común), no la declarada por un lado y la suma por otro.
+    const minutes = I.sessionMinutes(today);
     if (minutes) meta.push(`${minutes} min`);
     if (num(today.planned_distance_km)) meta.push(`${comma(num(today.planned_distance_km))} km aprox.`);
     meta.push(info.effort.toLowerCase());

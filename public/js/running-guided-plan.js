@@ -550,7 +550,11 @@
       if (own !== null && own > step) add('WALK_RUN_PROTOCOL_STEP', `${d} ${name}: paso ${own + 1} del protocolo; esta semana, como mucho el paso ${step + 1}.`, d);
       const s = own !== null && own <= step ? WALK_RUN_STEPS[own] : sAllowed;
       weekRun += e.run || 0;
-      if (availability) { const a = availability.get(d); if (!a || a.status === 'unavailable' || a.status === 'rest') add('WALK_RUN_PROTOCOL_AVAILABILITY', `${d} ${name}: día sin disponibilidad.`, d); }
+      if (availability) {
+        const a = availability.get(d);
+        if (!a || a.status === 'unavailable' || a.status === 'rest') add('WALK_RUN_PROTOCOL_AVAILABILITY', `${d} ${name}: día sin disponibilidad.`, d);
+        else if (Number(a.minutes) > 0 && e.total !== null && e.total !== undefined && e.total > Number(a.minutes) + 0.01) add('WALK_RUN_PROTOCOL_AVAILABILITY', `${d} ${name}: ${e.total} min y ese día tiene ${a.minutes} min.`, d);
+      }
       if (!st.known) { add('WALK_RUN_PROTOCOL_UNMEASURABLE', `${d} ${name}: bloques que no se pueden medir; no se puede comprobar el protocolo.`, d); return; }
       if (st.longest_run_segment > s.run + 0.01) add('WALK_RUN_PROTOCOL_SEGMENT', `${d} ${name}: ${st.longest_run_segment} min seguidos corriendo; en este paso, como mucho ${s.run} min por tramo.`, d);
       if (s.walk > 0) {
@@ -580,8 +584,13 @@
     WALK_RUN_STEPS.forEach((x, i) => { if (x.run_minutes * WALK_RUN_DAYS <= limitMinutes + 0.01) idx = i; });
     return idx;
   }
+  // Sesión mínima de un paso: calentamiento y vuelta a la calma andando (5' + 5') y UNA repetición (correr + andar).
+  // Si no cabe en los minutos del día, ese día no lleva sesión del protocolo (no se recorta por debajo).
+  const walkRunMinMinutes = stepIndex => { const b = WALK_RUN_STEPS[Math.max(0, Math.min(stepIndex, WALK_RUN_STEPS.length - 1))]; return 10 + b.run + b.walk; };
+  const walkRunFits = (stepIndex, maxMinutes) => !(Number(maxMinutes) > 0) || walkRunMinMinutes(stepIndex) <= Number(maxMinutes);
   function walkRunSession(stepIndex, date, maxMinutes) {
     const base = WALK_RUN_STEPS[stepIndex];
+    if (!walkRunFits(stepIndex, maxMinutes)) return null;
     let reps = base.reps;
     // Igual que cuentan los bloques (cada repetición lleva su recuperación andando): duración prevista = bloques.
     const total = r => 10 + r * (base.run + base.walk);
@@ -629,7 +638,9 @@
       allDays = allDays.filter(day => day !== rest);
     }
     const trainDays = allDays.filter(runsOn);
-    if (!trainDays.length) return [];
+    // Avisos para revisión (no son sesiones): se devuelven en sessions.review.
+    const review = [];
+    // Sin días de carrera la semana sigue llevando sus compromisos fijos (clases dirigidas): no se sale antes.
     const walkRun = walkRunStep(answers, structure, week);
     const phaseWeeks = structure.weeks.filter(item => item.phase === week.phase);
     const progress = phaseWeeks.length > 1 ? phaseWeeks.indexOf(week) / (phaseWeeks.length - 1) : 0.5;
@@ -782,16 +793,19 @@
       sessions.push(session);
     });
 
-    // 3b) Debut: caminar y correr, como mucho 3 días y nunca dos seguidos.
+    // 3b) Debut: caminar y correr, como mucho 3 días y nunca dos seguidos. Solo días en los que cabe la sesión mínima
+    // del paso; los que no, quedan anotados para revisión (no se propone una sesión que el verificador rechazaría).
     if (walkRun !== null) {
       const chosenDays = [];
-      for (const day of daysUsable.slice().sort((a, b) => a.day - b.day)) {
+      daysUsable.filter(day => !walkRunFits(walkRun, day.minutes)).forEach(day => review.push({ code: 'WALK_RUN_SESSION_DOES_NOT_FIT', date: dateOf(day.day), text: `${DAYS[day.day]} ${formatDate(dateOf(day.day))}: ${day.minutes} min disponibles y la sesión mínima de este paso de caminar y correr dura ${walkRunMinMinutes(walkRun)} min. Ese día no lleva sesión: revisar con el atleta si puede tener más tiempo u otro día.` }));
+      for (const day of daysUsable.filter(day => walkRunFits(walkRun, day.minutes)).sort((a, b) => a.day - b.day)) {
         if (chosenDays.length >= WALK_RUN_DAYS) break;
         // Semana circular: domingo y lunes también son días seguidos (transición entre semanas).
         if (chosenDays.some(other => { const d = Math.abs(other.day - day.day); return Math.min(d, 7 - d) < WALK_RUN_MIN_GAP_DAYS; })) continue;
         chosenDays.push(day);
       }
       chosenDays.forEach(day => sessions.push(walkRunSession(walkRun, dateOf(day.day), Number(day.minutes) || null)));
+      if (!chosenDays.length && daysUsable.length) review.push({ code: 'WALK_RUN_NO_VALID_SESSION', text: `Ningún día de carrera tiene tiempo para la sesión mínima de caminar y correr (${walkRunMinMinutes(walkRun)} min): la semana queda sin carrera y pendiente de revisión.` });
     }
 
     // 4) Fuerza, periodizada con los bloques de carrera
@@ -844,7 +858,9 @@
       else if (canDo(day, 'walk')) sessions.push(crossSession('walk', dateOf(day.day), day.minutes));
     });
     sessions.forEach(s => delete s.easy);
-    return sessions.sort((a, b) => a.workout_date.localeCompare(b.workout_date) || (a.is_strength ? 1 : -1));
+    const sorted = sessions.sort((a, b) => a.workout_date.localeCompare(b.workout_date) || (a.is_strength ? 1 : -1));
+    Object.defineProperty(sorted, 'review', { value: review, enumerable: false });
+    return sorted;
   }
 
   const OPTIONAL = 'Opcional';
@@ -1623,7 +1639,7 @@
   }
 
   return {
-    courseOf, courseText, WALK_RUN_STEPS, WALK_RUN_DAYS, WALK_RUN_MIN_GAP_DAYS, WALK_RUN_MAX_BASE, walkRunStartStep, walkRunStep, walkRunSession, walkRunProtocolCheck, walkRunStepForWeekly, walkRunStepOf,
+    courseOf, courseText, WALK_RUN_STEPS, WALK_RUN_DAYS, WALK_RUN_MIN_GAP_DAYS, WALK_RUN_MAX_BASE, walkRunStartStep, walkRunStep, walkRunSession, walkRunMinMinutes, walkRunFits, walkRunProtocolCheck, walkRunStepForWeekly, walkRunStepOf,
     applySeasonAdjustments, verifySeason, verifyWeek, isHardWorkout, AGENT_MAX_CHANGE,
     historyFromActivities, weekAdvice, adjustWeek, adjustNote, readAdjust, expectedRpe, ADJUST, ADJUST_PREFIX,
     DAYS, DAYS_SHORT, PHASES, RACES, LEVELS, WEEK_TYPES, REASONS, MARKER, STRENGTH, EQUIPMENT, STRENGTH_RULES, ACTIVITIES,

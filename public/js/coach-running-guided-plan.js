@@ -193,6 +193,7 @@
     const trainDays = a.days.filter(P.runsOn).map(day => P.DAYS_SHORT[day.day]).join(', ');
     return `<div class="rgp-lead">${esc(structure.summary)}</div>
       ${structure.warnings.map(text => `<div class="rgp-warn">${esc(text)}</div>`).join('')}
+      ${[...new Set(sessions.flatMap(x => (x.items.review || []).filter(r => !r.date).map(r => r.text)))].map(text => `<div class="rgp-warn">Para revisar: ${esc(text)}</div>`).join('')}
       ${seasons.length ? `<div class="rgp-warn">Ya tiene ${seasons.length === 1 ? `la temporada “${esc(seasons[0].name)}”` : `${seasons.length} temporadas`} en esas fechas. Si alguna semana ya está planificada, RunFlow no la pisará y te avisará.</div>` : ''}
       <h3>Macrociclo y mesociclos</h3>
       <div class="rgp-sub">Cada fila es un bloque (mesociclo) y cada cuadro una semana (microciclo). Pasa el ratón por un cuadro para ver por qué es así.</div>
