@@ -607,7 +607,8 @@ function sportingCheck({ workouts, decision, reservations, signals = null, struc
       if (!planned) continue;
       const base = num(ref[k]);
       if (base === null) add('EXPOSURE_UNVERIFIABLE', 'block', `${k}: ${planned} min previstos y no hay exposición reciente confirmada para comprobar que no aumenta.`);
-      else if (planned > base + 5) add('EXPOSURE_INCREASE_BLOCKED', 'block', `${k}: ${planned} min previstos (incluidos los opcionales) frente a ${base} min/semana confirmados, con una restricción de no aumentar.`);
+      // Prohibición expresa de aumentar: límite estricto, sin margen (criterio de Urtzi, 2026-12-31: con 30, 31 se bloquea).
+      else if (planned > base + (DEFAULT_RULES.no_increase_margin_min ?? 0)) add('EXPOSURE_INCREASE_BLOCKED', 'block', `${k}: ${planned} min previstos (incluidos los opcionales) frente a ${base} min/semana confirmados, con una restricción de no aumentar (límite estricto, sin margen).`, { planned, reference: base, discipline: k });
     }
     // «No aumentar intensidad»: sesiones intensas previstas frente a las confirmadas; sin referencia, no se puede comprobar.
     if (scoped.scope.includes('intensity') && hardCount) {
