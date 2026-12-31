@@ -3,7 +3,7 @@
 // Los marcados (C) son criterios deportivos PROVISIONALES (borrador P0): los fija el entrenador tras la revisión deportiva.
 // Cambiar un valor = subir RULESET_VERSION (queda en cada decisión: ruleset_version y rules).
 
-const RULESET_VERSION = '2026-12-31.p0-sim7'; // sim7: prohibición expresa de aumentar = límite estricto (antes +5 min); sim6: sesión mínima de caminar y correr
+const RULESET_VERSION = '2026-12-31.p0-sim6'; // sim6: sesión mínima de caminar y correr y minutos del día en el protocolo (entrega 1)
 
 const DEFAULT_RULES = Object.freeze({
   // Interrupción y estímulo
@@ -43,8 +43,6 @@ const DEFAULT_RULES = Object.freeze({
   release_lookback_days: 35,        // restricciones resueltas que se leen para decidir la ventana
   // Calidad de los datos (técnico, no deportivo): duración ejecutada que se considera «como la prevista»
   exposure_match_tolerance: 0.1,
-  // Restricción expresa de no aumentar (por disciplina, p. ej. bici): margen sobre lo confirmado. 0 = estricto (Urtzi, 2026-12-31).
-  no_increase_margin_min: 0,
   // «Sin restricciones» (C)
   none_confirmed_valid_days: 84,
 });

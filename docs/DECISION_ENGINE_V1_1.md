@@ -162,7 +162,3 @@ Pruebas: `scripts/test-arquitectura-entrega1.cjs` (1/8 en ea2e2dc → 8/8). El a
 - **Generador**: la sesión mínima de un paso (5' + 1 repetición + 5') tiene que caber en el día; si no cabe, ese día no lleva sesión y queda anotado para revisión (`sessions.review`, `WALK_RUN_SESSION_DOES_NOT_FIT`, `WALK_RUN_NO_VALID_SESSION`), visible en la vista previa (aviso con pregunta) y en la vista previa de temporada del entrenador. Sin días de carrera ya no se sale antes de poner las clases fijas.
 - **Protocolo compartido**: también comprueba que la sesión quepa en los minutos del día (`WALK_RUN_PROTOCOL_AVAILABILITY`).
 - `scripts/test-athlete-insights.cjs`: la duración esperada del gráfico de una sesión 6 × 3' pasa de 53 a 55 min (regla común). Es el cambio de comportamiento que pedía la auditoría, no una aserción rebajada.
-
-## Criterio H · límite estricto con prohibición expresa (ruleset `2026-12-31.p0-sim7`)
-
-Decisión de Urtzi (2026-12-31): con una prohibición expresa de aumentar la carga, el límite es estricto; con 30 min confirmados, 31 se bloquea. Antes había un margen de +5 min (31 y 35 pasaban). Ahora `no_increase_margin_min = 0` en `decision-rules.js`; vale para cualquier disciplina con restricción de no aumentar (bici, fuerza…). El motivo guarda lo previsto, la referencia y la disciplina. Pruebas: `scripts/test-arquitectura-limite-estricto.cjs` (0/3 → 3/3 con 31 y 35 min). También confirmado por Urtzi: la última recuperación andando cuenta cuando forma parte del bloque (regla de la entrega 1).
