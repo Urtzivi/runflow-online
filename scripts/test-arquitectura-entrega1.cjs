@@ -144,3 +144,33 @@ test('Tiempo disponible · 10 min: sin sesión que no cabe y caso a revisión; 1
   const codes = P().walkRunProtocolCheck([big], { step: 0, measure: measure(), availability: new Map([['2027-01-05', { status: 'available', minutes: 20 }]]) }).map(x => x.code);
   assert.ok(codes.includes('WALK_RUN_PROTOCOL_AVAILABILITY'), codes.join());
 });
+
+// Casos I–K de la auditoría independiente (RunFlow_Entrega1_v2.cjs sobre 414552e).
+const series = (count, work, unit, target, recovery, recUnit, recTarget, duration) => ({ id: 'x', sport: 'Run', workout_date: '2027-01-05', title: 'Series de velocidad', planned_duration_min: duration,
+  blocks: [{ type: 'central', repetitions: count, work_value: work, work_unit: unit, target, recovery_value: recovery, recovery_unit: recUnit, recovery_target: recTarget, ...(recTarget === 'andar' ? { recovery_kind: 'walk' } : {}) }] });
+
+test('I · Series intensas con pausa andando no son «caminar y correr» en ninguna vista', () => {
+  const w = series(6, 2, 'min', 'Z5', 2, 'min', 'andar', 24);
+  assert.equal(DE().plannedCost(w).hard, true);
+  const key = I().classifySession(w);
+  assert.notEqual(key, 'walkrun');
+  assert.ok(I().isHard(key));
+  assert.equal(F().isWalkRun(w), false);
+  assert.equal(load('public/js/session-sequence.js').isWalkRunSequence(load('public/js/session-sequence.js').sessionSequence(w)), false);
+});
+
+test('J · Tramos en km con pausa andando: duración desconocida, pero el gesto de andar se conserva', () => {
+  const w = series(5, 1, 'km', 'Z4', 2, 'min', 'andar', 35);
+  const plan = I().sessionPlan(w, { ...zones, hr: [{ min_value: 100, max_value: 130 }] });
+  const pause = plan.rows.find(r => r.gesture === 'walk');
+  assert.ok(pause);
+  assert.equal(pause.pace, ''); assert.equal(pause.hr, '');
+  assert.equal(X().structuredWorkoutDurationMin(w), null, 'en km no se inventa una duración');
+  assert.match(X().buildIntervalsEvent(w).description, /Andar 2m/);
+});
+
+test('K · 12 × (20" + 20") son 480 s exactos en la exportación y en el gráfico', () => {
+  const w = series(12, 20, 's', 'Z4', 20, 's', 'Z1', 8);
+  assert.equal(X().buildIntervalsEvent(w).moving_time, 480);
+  assert.equal(Math.round(I().sessionPlan(w, zones).total * 60), 480);
+});

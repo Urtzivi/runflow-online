@@ -22,6 +22,19 @@
   const WALK = /\b(andar|andando|caminar|caminando|camina|walk|walking|paseo)\b/;
   const RUN_WORD = /correr|trote|run/;
   const r2 = v => Math.round(v * 100) / 100;
+  // Nivel de un objetivo escrito (zona, RPE, palabra de intensidad). Una sola definición para el verificador
+  // (workout-facts) y la app del atleta. Intenso = zona ≥ 4, RPE ≥ 7 o palabra de trabajo intenso.
+  const HARD_ZONE = /\bz\s*[4-7]\b|umbral|threshold|vo2|series|fuerte|hard|sprint/i;
+  const HARD_RPE = 7;
+  const rpeIn = text => { const m = String(text || '').match(/RPE\s*(\d+(?:[.,]\d+)?)(?:\s*[-–a]\s*(\d+(?:[.,]\d+)?))?/i); if (!m) return null; const v = Number(String(m[2] || m[1]).replace(',', '.')); return Number.isFinite(v) ? v : null; };
+  function targetLevel(text) {
+    const t = String(text || '');
+    const zones = [...t.matchAll(/\bz\s*([1-7])(?:\s*-\s*z?\s*([1-7]))?/gi)].map(m => Number(m[2] || m[1]));
+    const zone = zones.length ? Math.max(...zones) : null;
+    const rpe = rpeIn(t);
+    const keyword = HARD_ZONE.test(t.replace(/\bz\s*[1-7](\s*-\s*z?\s*[1-7])?/gi, ''));
+    return { zone, rpe, keyword, hard: (zone !== null && zone >= 4) || keyword || (rpe !== null && rpe >= HARD_RPE) };
+  }
 
   const minutesOf = (value, unit) => {
     const v = num(value);
@@ -39,7 +52,8 @@
   function sessionSequence(workout) {
     const steps = [];
     let known = true;
-    const push = (role, gesture, minutes, target, block, rep = 0, reps = 1) => { if (minutes > 0) steps.push({ role, gesture, minutes: r2(minutes), target: target || '', block, rep, reps }); };
+    // Minutos exactos por paso (sin redondear cada tramo: 12 × (20" + 20") = 8 min justos); se redondea solo el total.
+    const push = (role, gesture, minutes, target, block, rep = 0, reps = 1) => { if (minutes > 0) steps.push({ role, gesture, minutes, target: target || '', block, rep, reps }); };
     realBlocks(workout).forEach((b, i) => {
       if (b.type === 'warmup' || b.type === 'cooldown') {
         push(b.type, blockIsWalk(b) ? 'walk' : 'run', num(b.duration_min) || 0, b.target, i);
@@ -75,6 +89,8 @@
   function isWalkRunSequence(seq) {
     if (!seq || !seq.known) return false;
     const works = seq.steps.filter(s => s.role === 'work' && s.gesture === 'run');
+    // Series intensas con pausa andando no son caminar y correr (p. ej. 6 × 2' Z5 + 2' andando).
+    if (works.some(s => targetLevel(s.target).hard)) return false;
     const walkRecs = seq.steps.filter(s => s.role === 'recovery' && s.gesture === 'walk');
     return works.length > 0 && walkRecs.length > 0 && works.every(w => walkRecs.some(r => r.block === w.block));
   }
@@ -87,5 +103,5 @@
     return { minutes: declared, source: declared === null ? 'unknown' : 'declared', declared };
   }
 
-  return { sessionSequence, isWalkRunSequence, displayMinutes, blockIsWalk, recoveryIsWalk, isWalkText, minutesOf, realBlocks };
+  return { HARD_ZONE, HARD_RPE, rpeIn, targetLevel, sessionSequence, isWalkRunSequence, displayMinutes, blockIsWalk, recoveryIsWalk, isWalkText, minutesOf, realBlocks };
 });

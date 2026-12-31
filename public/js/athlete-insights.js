@@ -161,15 +161,19 @@
   }
 
   // Bloques que no se pueden medir (en km): dibujo aproximado como antes; la duración mostrada es la declarada.
+  // El gesto sí se conoce: andar (bloque o pausa) va sin ritmo ni pulso, igual que en la secuencia común.
   function legacyPlan(workout, athleteZones) {
+    const walkBlock = b => Boolean(Seq && Seq.blockIsWalk(b)), walkRec = b => Boolean(Seq && Seq.recoveryIsWalk(b));
     const blocks = (Array.isArray(workout && workout.blocks) ? workout.blocks : []).filter(b => b && b.type !== 'runflow_meta' && b.type !== 'strength');
     const rows = [], segments = [];
-    const push = (minutes, range, kind) => { if (minutes > 0) segments.push({ minutes, zone: range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), kind }); };
+    const push = (minutes, range, kind, walk = false) => { if (minutes > 0) segments.push({ minutes, zone: walk ? 1 : range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), kind, gesture: walk ? 'walk' : 'run' }); };
     for (const block of blocks) {
-      const range = zoneRange(block.target);
-      const texts = rangeTexts(range, athleteZones);
-      const recRange = zoneRange(block.recovery_target) || { zones: [1, 1] };
-      const recTexts = rangeTexts(recRange, athleteZones);
+      const isWalk = block.type !== 'activation' && (block.type === 'central' ? block.work_kind === 'walk' : walkBlock(block));
+      const recWalk = block.type === 'central' && walkRec(block);
+      const range = isWalk ? null : zoneRange(block.target);
+      const texts = isWalk ? { pace: '', hr: '' } : rangeTexts(range, athleteZones);
+      const recRange = recWalk ? { zones: [1, 1] } : (zoneRange(block.recovery_target) || { zones: [1, 1] });
+      const recTexts = recWalk ? { pace: '', hr: '' } : rangeTexts(recRange, athleteZones);
       const reps = Math.max(1, num(block.repetitions) || 1);
       if (block.type === 'activation') {
         const work = (num(block.work_sec) || 0) / 60, rec = (num(block.recovery_sec) || 0) / 60;
@@ -182,9 +186,10 @@
       const workText = num(block.duration_min) ? `${num(block.duration_min)}'` : block.work_unit === 's' ? `${num(block.work_value)}"` : block.work_unit === 'km' ? `${num(block.work_value)} km` : `${num(block.work_value) || Math.round(work)}'`;
       const hardBlock = range && range.zones ? range.zones[1] >= 3 : !!(range && range.pace);
       const kind = ['warmup', 'cooldown'].includes(block.type) ? 'easy' : hardBlock && reps > 1 ? 'work' : hardBlock ? 'work' : 'easy';
-      rows.push({ label: reps > 1 ? `${reps} × ${workText} ${blockLabel(block).toLowerCase()}` : `${workText} ${blockLabel(block).toLowerCase()}`, pace: texts.pace, hr: texts.hr, kind, zone: range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), target: block.target || '' });
-      if (reps > 1 && rec > 0) rows.push({ label: `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} entre series`, pace: recTexts.pace, hr: recTexts.hr, kind: 'rec', zone: 1, target: block.recovery_target || '' });
-      for (let i = 0; i < reps; i += 1) { push(work, range, kind); if (i < reps - 1 && rec > 0) push(rec, recRange, 'rec'); }
+      rows.push({ label: reps > 1 ? `${reps} × ${workText} ${blockLabel(block).toLowerCase()}${isWalk ? ' andando' : ''}` : `${workText} ${blockLabel(block).toLowerCase()}${isWalk ? ' andando' : ''}`, pace: texts.pace, hr: texts.hr, kind: isWalk ? 'walk' : kind, zone: isWalk ? 1 : range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), gesture: isWalk ? 'walk' : 'run', target: isWalk ? 'andar' : block.target || '' });
+      // Misma regla que la secuencia común: cada repetición lleva su recuperación, también la última.
+      if (block.type === 'central' && rec > 0) rows.push({ label: recWalk ? `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} andando después de ${reps > 1 ? 'cada repetición' : 'la repetición'}` : `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} de recuperación después de ${reps > 1 ? 'cada repetición' : 'la repetición'}`, pace: recTexts.pace, hr: recTexts.hr, kind: recWalk ? 'walk' : 'rec', zone: 1, gesture: recWalk ? 'walk' : 'run', target: recWalk ? 'andar' : block.recovery_target || '' });
+      for (let i = 0; i < reps; i += 1) { push(work, range, isWalk ? 'walk' : kind, isWalk); if (rec > 0) push(rec, recRange, recWalk ? 'walk' : 'rec', recWalk); }
     }
     if (!segments.length) {
       const minutes = num(workout && workout.planned_duration_min) || 0;

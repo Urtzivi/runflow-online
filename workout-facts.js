@@ -30,7 +30,7 @@ function sportDiscipline(sport, title = '') {
 }
 
 const WALK = /\b(andar|andando|caminar|caminando|camina|walk|walking|paseo)\b/;
-const HARD_ZONE = /\bz\s*[4-7]\b|umbral|threshold|vo2|series|fuerte|hard|sprint/i;
+const HARD_ZONE = Seq.HARD_ZONE;
 const minutesOf = (value, unit) => {
   const v = num(value);
   if (v === null) return 0;
@@ -102,16 +102,9 @@ function decisionFields(w) {
 // Duro = zona ≥ 4, palabra de intensidad (umbral, VO2, series, sprint…) o RPE ≥ 7: los mismos criterios que ya
 // usaba el verificador (HARD_ZONE, RPE ≥ 7), ahora aplicados a cada componente. Las activaciones (progresivos,
 // aceleraciones cortas) no convierten una sesión en «intensa» salvo en caminar y correr, donde no caben.
-const HARD_RPE = 7;
-const rpeIn = text => { const m = String(text || '').match(/RPE\s*(\d+(?:[.,]\d+)?)(?:\s*[-–a]\s*(\d+(?:[.,]\d+)?))?/i); if (!m) return null; const v = Number(String(m[2] || m[1]).replace(',', '.')); return Number.isFinite(v) ? v : null; };
-function targetLevel(text) {
-  const t = String(text || '');
-  const zones = [...t.matchAll(/\bz\s*([1-7])(?:\s*-\s*z?\s*([1-7]))?/gi)].map(m => Number(m[2] || m[1]));
-  const zone = zones.length ? Math.max(...zones) : null;
-  const rpe = rpeIn(t);
-  const keyword = HARD_ZONE.test(t.replace(/\bz\s*[1-7](\s*-\s*z?\s*[1-7])?/gi, ''));
-  return { zone, rpe, keyword, hard: (zone !== null && zone >= 4) || keyword || (rpe !== null && rpe >= HARD_RPE) };
-}
+const HARD_RPE = Seq.HARD_RPE;
+// Nivel de un objetivo: definición común (public/js/session-sequence.js), la misma que usa la app del atleta.
+const { rpeIn, targetLevel } = Seq;
 const EASY_LABEL = /\bsuave\b|regenera|recuperaci[oó]n activa|\beasy\b|\brecovery\b|caminar y correr|walk.?run/;
 function intensityProfile(w) {
   const out = { hard: false, components: [], conflicts: [] };

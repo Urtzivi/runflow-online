@@ -162,3 +162,11 @@ Pruebas: `scripts/test-arquitectura-entrega1.cjs` (1/8 en ea2e2dc → 8/8). El a
 - **Generador**: la sesión mínima de un paso (5' + 1 repetición + 5') tiene que caber en el día; si no cabe, ese día no lleva sesión y queda anotado para revisión (`sessions.review`, `WALK_RUN_SESSION_DOES_NOT_FIT`, `WALK_RUN_NO_VALID_SESSION`), visible en la vista previa (aviso con pregunta) y en la vista previa de temporada del entrenador. Sin días de carrera ya no se sale antes de poner las clases fijas.
 - **Protocolo compartido**: también comprueba que la sesión quepa en los minutos del día (`WALK_RUN_PROTOCOL_AVAILABILITY`).
 - `scripts/test-athlete-insights.cjs`: la duración esperada del gráfico de una sesión 6 × 3' pasa de 53 a 55 min (regla común). Es el cambio de comportamiento que pedía la auditoría, no una aserción rebajada.
+
+## Entrega 1 · casos I, J y K de la auditoría independiente (ruleset `2026-12-31.p0-sim6b`)
+
+El criterio H (límite estricto de bici, a5d8225) se ha revertido (ebf86be) para la entrega 2, sin reescribir historial. Copia sin cambios de la prueba independiente en `scripts/auditorias-independientes/RunFlow_Entrega1_v2.cjs` (fuera de la suite: H falla a propósito hasta la entrega 2).
+
+- **I**: 6 × 2' Z5 con pausa andando ya no es «caminar y correr» (RPE 3-4) en la app ni en el verificador: la secuencia común exige tramos de carrera no intensos. El nivel de un objetivo (`targetLevel`, `HARD_ZONE`, `HARD_RPE`) vive ahora en `session-sequence.js` y lo usan workout-facts y la app.
+- **J**: con tramos en km (duración desconocida) la pausa andando conserva el gesto: sin ritmo ni pulso en la app; la exportación sigue diciendo «Andar 2m» y no inventa duración.
+- **K**: la secuencia guarda minutos exactos por tramo y redondea solo el total: 12 × (20" + 20") = 480 s en la exportación y en el gráfico (antes 475).
