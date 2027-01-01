@@ -13,7 +13,8 @@ const restrictionsLib = require('./coach-restrictions');
 function mondayOf(iso) { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
 // Minutos de carrera = solo run/trail obligatorios (un paseo o la bici no son carrera). El resto, por disciplina.
 const minutesByDiscipline = workouts => (workouts || []).filter(w => w && !DE.plannedCost(w).optional).reduce((m, w) => { const k = DE.disciplineOf(w); m[k] = (m[k] || 0) + (Number(w.planned_duration_min) || 0); return m; }, {});
-const runMinutes = workouts => { const m = minutesByDiscipline(workouts); return (m.run || 0) + (m.trail || 0); };
+// Minutos de carrera del plan: en caminar y correr solo cuentan los minutos corriendo.
+const runMinutes = workouts => DE.runExposure(workouts);
 
 /*
  * deps: { db, authorize(athleteId), coachId, now(), runZones(athleteId), serviceVersion, timezone, mode }
@@ -34,23 +35,39 @@ async function previewForAthlete(deps, args = {}) {
     try { base = await planner.weekBase(deps.db, athleteId, target, today); } catch (error) { baseError = String(error.message || error).slice(0, 200); }
   }
   // Restricciones: si no se pueden leer, no se supone que no existan (fail-closed en modo activo).
-  let structured = [], restrictionsStatus = 'ok';
-  try { structured = await restrictionsLib.activeRestrictions(deps.db, athleteId, today); } catch { structured = []; restrictionsStatus = 'unavailable'; }
+  let structured = [], restrictionsStatus = 'ok', rstatus = { confirmedNone: false, recentlyReleased: [] };
+  try { rstatus = await restrictionsLib.restrictionStatus(deps.db, athleteId, today); structured = rstatus.active; } catch { structured = []; restrictionsStatus = 'unavailable'; }
   const workouts = args.workouts || (base ? base.workouts : []);
   const planned = workouts.length ? runMinutes(workouts) : null;
   const signals = DE.signalsFromWeeklyContext(ctx, {
     restrictions: structured.map(restrictionsLib.asSignal),
     restrictions_status: restrictionsStatus,
+    restrictions_confirmed_none: rstatus.confirmedNone,
+    recently_released: rstatus.recentlyReleased,
     plan: workouts.length ? { workouts, structural_ok: base ? base.verification.ok : null, planned_run_minutes: planned } : null,
   });
-  const decision = DE.decide(signals);
-  const check = DE.sportingCheck({ workouts, decision, reservations: signals.reservations, signals, structuralOk: base ? base.verification.ok : (args.structuralOk ?? null), plannedRunMinutes: planned, referenceRunMinutes: signals.history.avg_run_minutes, explicitPlan: args.explicitPlan === true ? true : (base ? true : null), fromDate: args.fromDate || null });
+  let decision = DE.decide(signals);
+  // Semana de transición: si la semana anterior se reevaluó, esta no progresa. Solo se mira si hoy saldría «progresar».
+  // (La semana anterior se calcula con los datos de hoy; si no se puede leer, no se progresa.)
+  if (decision.decision === 'increase' && !args._noTransition) {
+    try {
+      const prev = await previewForAthlete(deps, { athlete_id: athleteId, review_week_start: DE.addDaysIso(reviewStart, -7), _noTransition: true, _decisionOnly: true });
+      if (prev.decision.decision === 'reassess') decision = DE.decide({ ...signals, transition: { previous_decision: 'reassess', previous_codes: prev.decision.reason_codes.filter(c => DE.TOLERANCE_CODES.includes(c)) } });
+    } catch { decision = DE.decide({ ...signals, transition: { previous_decision: 'unknown', previous_codes: [] } }); }
+  }
+  if (args._decisionOnly) return { decision };
+  const check = DE.sportingCheck({ workouts, decision, reservations: signals.reservations, signals, structuralOk: base ? base.verification.ok : (args.structuralOk ?? null), plannedRunMinutes: planned, referenceRunMinutes: signals.history.recent_run_minutes ?? signals.history.avg_run_minutes, explicitPlan: args.explicitPlan === true ? true : (base ? true : null), fromDate: args.fromDate || null, planReview: base ? base.review : null });
   decision.verifier = { structural: check.structural, sporting: check.sporting, reasons: check.reasons.map(r => r.code) };
+  const mode = deps.mode || DE.mode();
   return {
-    mode: deps.mode || DE.mode(),
+    mode,
     decision,
-    plan_check: { ...check, planned_minutes_by_discipline: workouts.length ? minutesByDiscipline(workouts) : null },
-    engine_plan: base ? { week: base.week, advice: base.advice, verification: base.verification, workouts: base.workouts.length } : { generated: false, reason: baseError || (args.workouts ? 'Se comprueba el plan enviado.' : 'Sin temporada guiada: no hay plan del motor.') },
+    // Veredicto deportivo (lo que diría el verificador) frente a aplicación real: solo en modo «on» un bloqueo impide guardar.
+    plan_check: { ...check, enforcement: mode === 'on' ? 'enforced' : mode === 'off' ? 'off' : 'shadow_only', planned_minutes_by_discipline: workouts.length ? minutesByDiscipline(workouts) : null },
+    restrictions: { status: restrictionsStatus, active: structured.length, confirmed_none: rstatus.confirmedNone, confirmed_none_at: rstatus.confirmedNoneAt || null, confirmed_none_expires: rstatus.confirmedNoneExpires || null, recently_released: signals.recently_released },
+    engine_plan: base ? { week: base.week, advice: base.advice, verification: base.verification, workouts: base.workouts.length, review: base.review || [] } : { generated: false, reason: baseError || (args.workouts ? 'Se comprueba el plan enviado.' : 'Sin temporada guiada: no hay plan del motor.') },
+    // Referencia de carrera usada para decidir y calidad de la exposición en que se apoya (trazabilidad).
+    exposure_reference: { recent_run_minutes: signals.history.recent_run_minutes ?? null, run_minutes_by_quality: signals.history.run_minutes_by_quality || null, unknown_units: signals.history.exposure_unknown_units || 0, unknown_minutes: signals.history.exposure_unknown_minutes || 0, low_confidence_units: signals.history.exposure_low_confidence_units || 0, reasons: signals.history.exposure_reasons || [], review_executed: ((ctx.review || {}).summary || {}).executed || null },
     context_ref: { schema_version: ctx.meta.schema_version, review: ctx.meta.review, target: ctx.meta.target, review_closure: ctx.meta.review_closure },
     note: 'Modo sombra: solo lectura. Ni guarda, ni publica, ni sincroniza; las propuestas pendientes no cambian.',
   };

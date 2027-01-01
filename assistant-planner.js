@@ -231,7 +231,9 @@ async function seasonProposal(db, athleteId, args, today) {
     preview: view,
   };
 }
-const workoutView = w => ({ workout_date: w.workout_date, sport: w.sport, title: w.title, priority: w.priority, planned_duration_min: w.planned_duration_min, planned_load: w.planned_load, summary: w.summary, structured_description: w.structured_description, blocks: Array.isArray(w.blocks) ? w.blocks : [], optional: Boolean(w.optional), hard: P.isHardWorkout(w), runflow_library_id: w.runflow_library_id || null });
+const workoutView = w => ({ workout_date: w.workout_date, sport: w.sport, title: w.title, priority: w.priority, planned_duration_min: w.planned_duration_min, planned_load: w.planned_load, summary: w.summary, structured_description: w.structured_description, blocks: Array.isArray(w.blocks) ? w.blocks : [], optional: Boolean(w.optional || ((Array.isArray(w.blocks) ? w.blocks : []).find(b => b && b.type === 'runflow_meta') || {}).optional), hard: P.isHardWorkout(w), runflow_library_id: w.runflow_library_id || null,
+  // Campos que decide el verificador: la vista no los pierde (generador = vista previa = propuesta = /check).
+  ...(typeof w.is_strength === 'boolean' ? { is_strength: w.is_strength } : {}), ...(w.start_time ? { start_time: w.start_time } : {}), ...(w.rpe_target !== undefined && w.rpe_target !== null ? { rpe_target: w.rpe_target } : {}), ...(w.session_objective ? { session_objective: w.session_objective } : {}), ...(w.adaptation_target ? { adaptation_target: w.adaptation_target } : {}) });
 async function weekBase(db, athleteId, weekStart, today) {
   if (!isDate(weekStart)) throw bad('week_start debe ser YYYY-MM-DD (lunes).');
   const start = P.mondayOf(weekStart);
@@ -248,6 +250,8 @@ async function weekBase(db, athleteId, weekStart, today) {
     advice: { decision: advice.decision, label: advice.label, why: advice.why, reasons: advice.reasons, has_data: advice.has_data, suggest_incident: advice.suggest_incident },
     workouts: sessions.map(workoutView),
     verification: P.verifyWeek({ weekStart: week.start, workouts: sessions, days: answers.days }),
+    // Lo que el generador no pudo resolver (p. ej. ningún día con tiempo para la sesión mínima): queda para revisión.
+    review: Array.isArray(sessions.review) ? sessions.review : [],
     note: 'Este es el plan base de RunFlow para la semana. Copia los blocks de cada sesión en create_week_proposal (Intervals se construye con ellos). Si lo cambias, mantén las reglas y explica el porqué en reason; create_week_proposal pasa el Verificador.',
   };
 }

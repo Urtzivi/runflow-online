@@ -21,7 +21,9 @@ test('el paso a paso usa las zonas del atleta',()=>{
   assert.equal(work.pace,'03:51–03:20');
   assert.equal(work.hr,'159–180');
   assert.equal(plan.rows.find(r=>r.kind==='rec').hr,'95–119');
-  assert.equal(Math.round(plan.total),15+6*3+5*2+10);
+  // Auditoría de arquitectura (entrega 1): secuencia común con el reloj/Intervals («6x» repite trabajo + recuperación):
+  // cada repetición lleva su recuperación, también la última. Antes el gráfico contaba 5 (53 min) y la exportación 6.
+  assert.equal(Math.round(plan.total),15+6*3+6*2+10);
   assert.equal(plan.segments.filter(s=>s.kind==='work').length,6);
 });
 

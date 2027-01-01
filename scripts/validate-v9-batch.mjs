@@ -3,6 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const root = process.cwd();
 const syntaxFiles = [
@@ -35,16 +36,20 @@ for(const file of ['public/coach.html','public/coach-base.html','public/coach-v8
 const primaryCoach=fs.readFileSync(path.join(root,'public/coach.html'),'utf8');
 const server=fs.readFileSync(path.join(root,'server.js'),'utf8');
 if(!server.includes("weeks.find(item => item.status === 'published') || weeks[0]"))throw new Error('Athlete no prioriza la semana publicada cuando existen duplicados históricos.');
-const targetCompilerStart=server.indexOf('function normaliseIntervalsTarget');
-const targetCompilerEnd=server.indexOf('function structuredWorkoutDurationMin',targetCompilerStart);
-const workoutCompilerStart=server.indexOf('function compileIntervalsWorkoutDescription');
-const workoutCompilerEnd=server.indexOf('function buildIntervalsEvent',workoutCompilerStart);
+// El compilador de Intervals vive en intervals-export.js desde la auditoría 3 (antes, dentro de server.js).
+const compilerFile=fs.existsSync(path.join(root,'intervals-export.js'))&&!server.includes('function compileIntervalsWorkoutDescription')?fs.readFileSync(path.join(root,'intervals-export.js'),'utf8'):server;
+if(compilerFile!==server&&!server.includes("require('./intervals-export.js')"))throw new Error('server.js no usa el compilador de intervals-export.js.');
+const targetCompilerStart=compilerFile.indexOf('function normaliseIntervalsTarget');
+const targetCompilerEnd=compilerFile.indexOf('function structuredWorkoutDurationMin',targetCompilerStart);
+const workoutCompilerStart=compilerFile.indexOf('function compileIntervalsWorkoutDescription');
+const workoutCompilerEnd=compilerFile.indexOf('function buildIntervalsEvent',workoutCompilerStart);
 if([targetCompilerStart,targetCompilerEnd,workoutCompilerStart,workoutCompilerEnd].some(index=>index<0))throw new Error('No se encuentra el compilador de sesiones para Intervals.');
-const compilerContext={};
+// El compilador usa la secuencia común de sesión (gesto andar/correr) desde la entrega 1 de la auditoría de arquitectura.
+const compilerContext=compilerFile===server?{}:{Seq:createRequire(import.meta.url)(path.join(root,'public/js/session-sequence.js'))};
 vm.runInNewContext(`
   const sanitiseText=(value,max=10000)=>String(value??'').slice(0,max);
-  ${server.slice(targetCompilerStart,targetCompilerEnd)}
-  ${server.slice(workoutCompilerStart,workoutCompilerEnd)}
+  ${compilerFile.slice(targetCompilerStart,targetCompilerEnd)}
+  ${compilerFile.slice(workoutCompilerStart,workoutCompilerEnd)}
   result=compileIntervalsWorkoutDescription({
     sport:'Run',session_objective:'Umbral',adaptation_target:'Umbral',
     blocks:[

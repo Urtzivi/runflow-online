@@ -4,9 +4,10 @@
  * en frases y el resumen semanal de la evolución. Se usa en la app (window.RunflowInsights)
  * y en el servidor (require) para /api/athlete/evolution. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.RunflowInsights = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  // Secuencia común de la sesión (public/js/session-sequence.js): se carga antes que este archivo.
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./session-sequence.js'));
+  else root.RunflowInsights = factory(root.RunflowSessionSequence);
+})(typeof self !== 'undefined' ? self : this, function (Seq) {
   'use strict';
 
   const num = value => { if (value === null || value === undefined || value === '') return null; const n = Number(value); return Number.isFinite(n) ? n : null; };
@@ -29,6 +30,7 @@
     fartlek: { label: 'Cambios de ritmo', effort: 'Variable', rpe: [5, 7], purpose: 'Juega con el ritmo para mejorar la capacidad de cambiar de marcha y recuperar en movimiento.', improves: 'Ritmo y recuperación', recover: '36 h', feel: 'Tramos alegres y tramos suaves. Divertido, no agónico.', tips: ['Los tramos suaves sirven para recuperar: aprovéchalos.'] },
     strength: { label: 'Fuerza', effort: 'Moderado', rpe: [5, 7], purpose: 'Hace piernas y tendones más fuertes: menos lesiones y una zancada más potente y económica.', improves: 'Fuerza y prevención', recover: '48 h', feel: 'Las últimas repeticiones cuestan, pero con buena técnica.', tips: ['La técnica antes que el peso.', 'Descansa lo indicado entre series.'] },
     bike: { label: 'Bici', effort: 'Suave', rpe: [3, 4], purpose: 'Suma trabajo aeróbico sin el impacto de correr. Ideal para descargar las piernas.', improves: 'Base aeróbica', recover: '12–24 h', feel: 'Cómodo, sin piernas cargadas al terminar.', tips: ['Cadencia alta, desarrollo suave.'] },
+    walkrun: { label: 'Caminar y correr', effort: 'Suave', rpe: [3, 4], purpose: 'Empezar a correr sin lesionarse: tramos cortos de carrera muy suave y andar para recuperar. Andar es parte del entrenamiento.', improves: 'Base para correr', recover: '24–48 h', feel: 'Corriendo puedes hablar; andando recuperas del todo antes del siguiente tramo.', tips: ['Corre tan suave que puedas hablar.', 'Respeta los minutos andando: son parte de la sesión.', 'Si cuesta demasiado, repite este paso la semana que viene.'] },
     walk: { label: 'Paseo', effort: 'Muy suave', rpe: [1, 2], purpose: 'Movimiento suave que ayuda a recuperar y suma actividad sin cansar.', improves: 'Recuperación', recover: '—', feel: 'Relajado.', tips: ['Mejor por terreno variado si puedes.'] },
     other: { label: 'Sesión', effort: 'Según indicaciones', rpe: null, purpose: 'Sesión preparada por tu entrenador para esta semana.', improves: 'Forma general', recover: '24 h', feel: 'Sigue las indicaciones de tu entrenador.', tips: [] },
   };
@@ -44,7 +46,11 @@
     const text = workoutText(workout);
     if (sport.includes('strength') || sport.includes('weight') || /\bfuerza\b|gimnasio|gym/.test(norm(workout.title))) return 'strength';
     if (sport.includes('ride') || sport.includes('bike') || /\bbici\b|ciclismo/.test(text)) return 'bike';
-    if (sport.includes('walk') || /\bpaseo\b|caminar/.test(norm(workout.title))) return 'walk';
+    // Por la estructura antes que por el título: tramos de carrera con recuperación andando = caminar y correr.
+    const seq = Seq ? Seq.sessionSequence(workout) : null;
+    if (seq && Seq.isWalkRunSequence(seq)) return 'walkrun';
+    const hasRun = seq && seq.known && seq.has_blocks && seq.run > 0;
+    if (sport.includes('walk') || (!hasRun && /\bpaseo\b|caminar/.test(norm(workout.title)))) return 'walk';
     if (sport.includes('rest') || /^descanso/.test(norm(workout.title))) return 'rest';
     if (/cuesta|hill/.test(text)) return 'hills';
     if (/vo2|vo₂|ritmo 5 ?k|\bz5\b|series cortas/.test(text)) return 'vo2';
@@ -107,15 +113,67 @@
   }
 
   // Filas del paso a paso y segmentos para el dibujo de la sesión.
+  // Duración, gesto y pausas salen de la secuencia común (la misma que la exportación a Intervals y el verificador):
+  // cada repetición lleva su recuperación, también la última. Andar no tiene ritmo ni pulso de carrera.
   function sessionPlan(workout, athleteZones) {
+    const seq = Seq ? Seq.sessionSequence(workout) : null;
+    if (seq && seq.has_blocks && seq.known) return planFromSequence(workout, seq, athleteZones);
+    return legacyPlan(workout, athleteZones);
+  }
+
+  function planFromSequence(workout, seq, athleteZones) {
+    const blocks = Seq.realBlocks(workout);
+    const rows = [], segments = [];
+    const fmtMin = m => `${String(Math.round(m * 100) / 100).replace('.', ',')}'`;
+    const zoneOf = range => range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2);
+    seq.steps.forEach(st => segments.push(st.gesture === 'walk'
+      ? { minutes: st.minutes, zone: 1, kind: 'walk', gesture: 'walk' }
+      : (() => { const range = zoneRange(st.target) || (st.role === 'recovery' || st.role === 'activation_recovery' ? { zones: [1, 1] } : null); const hard = range && range.zones ? range.zones[1] >= 3 : !!(range && range.pace); return { minutes: st.minutes, zone: zoneOf(range), kind: ['warmup', 'cooldown', 'recovery', 'activation_recovery'].includes(st.role) ? (st.role === 'recovery' ? 'rec' : 'easy') : hard ? 'work' : 'easy', gesture: 'run' }; })()));
+    blocks.forEach((block, index) => {
+      const steps = seq.steps.filter(st => st.block === index);
+      if (!steps.length) return;
+      const first = steps[0];
+      const reps = first.reps || 1;
+      if (block.type === 'activation') {
+        rows.push({ label: `${reps} × ${num(block.work_sec) || 0}" ${block.target ? norm(block.target) === 'progresivo' ? 'progresivos' : block.target : ''}`.trim(), pace: '', hr: '', kind: 'easy', zone: 3 });
+        return;
+      }
+      const work = steps.find(st => st.role !== 'recovery') || first;
+      const walkWork = work.gesture === 'walk';
+      const range = walkWork ? null : zoneRange(block.target);
+      const texts = walkWork ? { pace: '', hr: '' } : rangeTexts(range, athleteZones);
+      const hardBlock = range && range.zones ? range.zones[1] >= 3 : !!(range && range.pace);
+      const kind = walkWork ? 'walk' : ['warmup', 'cooldown'].includes(block.type) ? 'easy' : hardBlock ? 'work' : 'easy';
+      const workText = block.type === 'central' && block.work_unit === 's' ? `${num(block.work_value)}"` : fmtMin(work.minutes);
+      const name = walkWork ? `${blockLabel(block).toLowerCase()} andando` : blockLabel(block).toLowerCase();
+      rows.push({ label: reps > 1 ? `${reps} × ${workText} ${name}` : `${workText} ${name}`, pace: texts.pace, hr: texts.hr, kind, zone: walkWork ? 1 : zoneOf(range), gesture: walkWork ? 'walk' : 'run', target: walkWork ? 'andar' : block.target || '' });
+      const rec = steps.find(st => st.role === 'recovery');
+      if (rec) {
+        const recWalk = rec.gesture === 'walk';
+        const recRange = recWalk ? null : (zoneRange(block.recovery_target) || { zones: [1, 1] });
+        const recTexts = recWalk ? { pace: '', hr: '' } : rangeTexts(recRange, athleteZones);
+        const recText = block.recovery_unit === 's' ? `${num(block.recovery_value)}"` : fmtMin(rec.minutes);
+        const after = reps > 1 ? 'después de cada repetición' : 'después de la repetición';
+        rows.push({ label: recWalk ? `${recText} andando ${after}` : `${recText} de recuperación ${after}`, pace: recTexts.pace, hr: recTexts.hr, kind: recWalk ? 'walk' : 'rec', zone: 1, gesture: recWalk ? 'walk' : 'run', target: recWalk ? 'andar' : block.recovery_target || '' });
+      }
+    });
+    return { rows, segments, total: seq.total, source: 'sequence' };
+  }
+
+  // Bloques que no se pueden medir (en km): dibujo aproximado como antes; la duración mostrada es la declarada.
+  // El gesto sí se conoce: andar (bloque o pausa) va sin ritmo ni pulso, igual que en la secuencia común.
+  function legacyPlan(workout, athleteZones) {
+    const walkBlock = b => Boolean(Seq && Seq.blockIsWalk(b)), walkRec = b => Boolean(Seq && Seq.recoveryIsWalk(b));
     const blocks = (Array.isArray(workout && workout.blocks) ? workout.blocks : []).filter(b => b && b.type !== 'runflow_meta' && b.type !== 'strength');
     const rows = [], segments = [];
-    const push = (minutes, range, kind) => { if (minutes > 0) segments.push({ minutes, zone: range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), kind }); };
+    const push = (minutes, range, kind, walk = false) => { if (minutes > 0) segments.push({ minutes, zone: walk ? 1 : range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), kind, gesture: walk ? 'walk' : 'run' }); };
     for (const block of blocks) {
-      const range = zoneRange(block.target);
-      const texts = rangeTexts(range, athleteZones);
-      const recRange = zoneRange(block.recovery_target) || { zones: [1, 1] };
-      const recTexts = rangeTexts(recRange, athleteZones);
+      const isWalk = block.type !== 'activation' && (block.type === 'central' ? block.work_kind === 'walk' : walkBlock(block));
+      const recWalk = block.type === 'central' && walkRec(block);
+      const range = isWalk ? null : zoneRange(block.target);
+      const texts = isWalk ? { pace: '', hr: '' } : rangeTexts(range, athleteZones);
+      const recRange = recWalk ? { zones: [1, 1] } : (zoneRange(block.recovery_target) || { zones: [1, 1] });
+      const recTexts = recWalk ? { pace: '', hr: '' } : rangeTexts(recRange, athleteZones);
       const reps = Math.max(1, num(block.repetitions) || 1);
       if (block.type === 'activation') {
         const work = (num(block.work_sec) || 0) / 60, rec = (num(block.recovery_sec) || 0) / 60;
@@ -128,9 +186,10 @@
       const workText = num(block.duration_min) ? `${num(block.duration_min)}'` : block.work_unit === 's' ? `${num(block.work_value)}"` : block.work_unit === 'km' ? `${num(block.work_value)} km` : `${num(block.work_value) || Math.round(work)}'`;
       const hardBlock = range && range.zones ? range.zones[1] >= 3 : !!(range && range.pace);
       const kind = ['warmup', 'cooldown'].includes(block.type) ? 'easy' : hardBlock && reps > 1 ? 'work' : hardBlock ? 'work' : 'easy';
-      rows.push({ label: reps > 1 ? `${reps} × ${workText} ${blockLabel(block).toLowerCase()}` : `${workText} ${blockLabel(block).toLowerCase()}`, pace: texts.pace, hr: texts.hr, kind, zone: range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), target: block.target || '' });
-      if (reps > 1 && rec > 0) rows.push({ label: `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} entre series`, pace: recTexts.pace, hr: recTexts.hr, kind: 'rec', zone: 1, target: block.recovery_target || '' });
-      for (let i = 0; i < reps; i += 1) { push(work, range, kind); if (i < reps - 1 && rec > 0) push(rec, recRange, 'rec'); }
+      rows.push({ label: reps > 1 ? `${reps} × ${workText} ${blockLabel(block).toLowerCase()}${isWalk ? ' andando' : ''}` : `${workText} ${blockLabel(block).toLowerCase()}${isWalk ? ' andando' : ''}`, pace: texts.pace, hr: texts.hr, kind: isWalk ? 'walk' : kind, zone: isWalk ? 1 : range && range.zones ? range.zones[1] : (range && range.pace ? 5 : 2), gesture: isWalk ? 'walk' : 'run', target: isWalk ? 'andar' : block.target || '' });
+      // Misma regla que la secuencia común: cada repetición lleva su recuperación, también la última.
+      if (block.type === 'central' && rec > 0) rows.push({ label: recWalk ? `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} andando después de ${reps > 1 ? 'cada repetición' : 'la repetición'}` : `${block.recovery_value}${block.recovery_unit === 's' ? '"' : "'"} de recuperación después de ${reps > 1 ? 'cada repetición' : 'la repetición'}`, pace: recTexts.pace, hr: recTexts.hr, kind: recWalk ? 'walk' : 'rec', zone: 1, gesture: recWalk ? 'walk' : 'run', target: recWalk ? 'andar' : block.recovery_target || '' });
+      for (let i = 0; i < reps; i += 1) { push(work, range, isWalk ? 'walk' : kind, isWalk); if (rec > 0) push(rec, recRange, recWalk ? 'walk' : 'rec', recWalk); }
     }
     if (!segments.length) {
       const minutes = num(workout && workout.planned_duration_min) || 0;
@@ -138,7 +197,8 @@
       if (minutes > 0) segments.push({ minutes, zone: key === 'recovery' ? 1 : isHard(key) ? 4 : 2, kind: isHard(key) ? 'work' : 'easy' });
     }
     const total = segments.reduce((s, x) => s + x.minutes, 0);
-    return { rows, segments, total };
+    const declared = num(workout && workout.planned_duration_min);
+    return { rows, segments, total: declared || total, source: 'legacy' };
   }
 
   // ---------- Por qué hoy ----------
@@ -295,5 +355,8 @@
     return { weeks: rows, days: dayRows, oldest: firstMonday, newest: addDaysIso(lastMonday, 6) };
   }
 
-  return { SESSION_INFO, classifySession, isHard, zoneRange, rangeTexts, sessionPlan, whyToday, zoneTimes, hrZoneOf, contextChips, activityReading, compliance, weeklyEvolution, fmtPace, isoMonday, addDaysIso };
+  // Minutos que muestran todas las vistas de la sesión (tarjeta de hoy, detalle, gráfico): una sola cifra.
+  const sessionMinutes = workout => { const p = sessionPlan(workout); return p.total ? Math.round(p.total) : (num(workout && workout.planned_duration_min) || null); };
+
+  return { SESSION_INFO, sessionMinutes, classifySession, isHard, zoneRange, rangeTexts, sessionPlan, whyToday, zoneTimes, hrZoneOf, contextChips, activityReading, compliance, weeklyEvolution, fmtPace, isoMonday, addDaysIso };
 });
