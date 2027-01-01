@@ -103,6 +103,17 @@ function renderSubjective(){
   const delta=Number(stats.delta_vs_baseline),deltaText=Number.isFinite(delta)&&Number(stats.count)>1?` · ${delta>0?'+':''}${delta.toFixed(1)} vs tu media`:'';
   line.innerHTML=`<span>Tu sensación</span><strong>${today.recovery_score}/5 · ${esc(subjectiveLabel(today.recovery_score))}</strong><small>${Number.isFinite(Number(stats.baseline_mean))?`Media personal ${Number(stats.baseline_mean).toFixed(1)}${deltaText}`:'Construyendo tu referencia personal'}</small>`;
 }
+// El diseño móvil (athlete-movil.js) se carga después: se decide con la misma preferencia que usa ese archivo.
+function mobileDesign(){
+  if(document.body.classList.contains('mv-on'))return true;
+  if(document.documentElement.dataset.runflowUiMovil!=='1')return false; // fuera del piloto: todo como siempre
+  try{
+    const p=new URLSearchParams(location.search).get('ui');
+    if(p==='anterior'||p==='clasica')return false;
+    if(p==='movil'||p==='nueva')return true;
+    return localStorage.getItem('runflow_ui_movil')!=='off'&&localStorage.getItem('runflow_ui')!=='clasica';
+  }catch{return false}
+}
 function showMorning(){
   const el=modal(),stats=checkinBundle?.stats||{};
   const today=checkinBundle?.today||null;
@@ -127,7 +138,8 @@ async function refreshDailyCheckin(forcePrompt=false){
       const el=$('runflowMorningCheckin');if(el)el.classList.add('hidden');
       return true;
     }
-    if(forcePrompt||document.visibilityState==='visible')showMorning();
+    // Diseño móvil: el chequeo es voluntario y se responde con las caras de Hoy; no se abre solo.
+    if(forcePrompt||(document.visibilityState==='visible'&&!mobileDesign()))showMorning();
     return Boolean(checkinBundle?.today);
   }catch(error){
     console.warn('[RunFlow Learning] check-in',error.message);
@@ -147,6 +159,11 @@ async function checkPendingFeedback(){
     const pending=data.pending;
     if(!pending?.workout)return;
     feedbackPrompted=true;
+    if(mobileDesign()){
+      // Diseño móvil: la valoración se abre en su propia hoja, con los minutos del reloj como propuesta.
+      document.dispatchEvent(new CustomEvent('runflow:pending-feedback',{detail:{workout:pending.workout,activity:pending.activity||null}}));
+      return;
+    }
     try{
       state.selectedWorkout=pending.workout;
       if(typeof resetFeedbackForm==='function')resetFeedbackForm();

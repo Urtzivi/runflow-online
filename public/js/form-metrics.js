@@ -35,6 +35,11 @@
       { key: '10k', label: '10K', meters: 10000 },
       { key: 'media', label: 'Media maratón', meters: 21097.5 },
     ],
+    // Maratón (ene 2027): ampliación compatible. `races` sigue teniendo 5K, 10K y media; la cobertura de las cuatro
+    // distancias va en `race_coverage`. La fórmula admite 42,195 km, pero proyectar un maratón desde carreras cortas
+    // no demuestra preparación para esa distancia. Hasta que el entrenador valide un criterio (p. ej. tiradas
+    // largas recientes), minLongRunMinutes queda en null y la fila explica por qué no hay cifra.
+    marathon: { key: 'maraton', label: 'Maratón', meters: 42195, minLongRunMinutes: null, minLongRuns: null },
   };
 
   const RUN = /run|carrera|correr|treadmill/i;
@@ -203,6 +208,20 @@
       return { key: r.key, label: r.label, km: round(r.meters / 1000, 1), seconds: Math.round(sec), pace_sec: Math.round(sec / (r.meters / 1000)) };
     }) : [];
 
+    // Cobertura de las cuatro distancias: la misma cifra que `races` y el motivo cuando no hay estimación.
+    const mar = RULE.marathon;
+    const longRuns = mar.minLongRunMinutes ? recent.filter(e => e.minutes >= mar.minLongRunMinutes).length : 0;
+    const marathonOk = Boolean(vdot && mar.minLongRunMinutes && mar.minLongRuns && longRuns >= mar.minLongRuns);
+    const race_coverage = [
+      ...RULE.races.map(r => {
+        const hit = races.find(x => x.key === r.key);
+        return hit ? { ...hit, available: true } : { key: r.key, label: r.label, km: round(r.meters / 1000, 1), available: false, reason: 'Faltan carreras con pulso de al menos 20 minutos para estimarla.' };
+      }),
+      marathonOk
+        ? (() => { const sec = raceSeconds(vdot, mar.meters); return { key: mar.key, label: mar.label, km: 42.2, seconds: Math.round(sec), pace_sec: Math.round(sec / (mar.meters / 1000)), available: true, long_runs: longRuns }; })()
+        : { key: mar.key, label: mar.label, km: 42.2, available: false, reason: !vdot ? 'Faltan carreras con pulso para estimar cualquier distancia.' : !mar.minLongRunMinutes ? 'RunFlow solo estima hasta la media maratón. Una proyección de maratón a partir de carreras cortas no indica que estés preparado para esa distancia; tu entrenador tiene que validar antes el criterio.' : `Hacen falta ${mar.minLongRuns} tiradas de ${mar.minLongRunMinutes} min o más en las últimas semanas.` },
+    ];
+
     return {
       version: 2,
       today: day,
@@ -232,6 +251,7 @@
         },
       },
       races,
+      race_coverage,
       weekly,
       resting_hr: round(rest, 0),
       runs: estimates.slice(-30).map(e => (e.ok

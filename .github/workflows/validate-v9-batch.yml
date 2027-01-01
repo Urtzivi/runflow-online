@@ -144,6 +144,12 @@ jobs:
           node --test scripts/test-v11-p0-regression.cjs
           node --test scripts/test-v11-p0-review-e2e.cjs
           node --test scripts/test-assistant-weekly-context.cjs scripts/test-assistant-weekly-mcp.cjs scripts/test-assistant-weekly-e2e.cjs
+      - name: Experiencia móvil del atleta
+        run: |
+          node --check athlete-experience.js
+          node --check public/js/athlete-movil.js
+          node --check public/js/athlete-movil-model.js
+          node --test scripts/test-athlete-movil.cjs scripts/test-athlete-experience-api.cjs scripts/test-athlete-movil-review.cjs scripts/test-athlete-movil-pilot.cjs
       - name: Validate V9/V2 batch
         run: node scripts/validate-v9-batch.mjs
       - name: Check season calendar planner syntax

@@ -21,7 +21,8 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
-const DEMO_FILE = path.join(DATA_DIR, 'demo-state.json');
+// DATA_DIR opcional (como football-api-hook.js): las pruebas usan una copia aislada del estado de demostración.
+const DEMO_FILE = path.join(process.env.DATA_DIR || DATA_DIR, 'demo-state.json');
 const DEMO_MODE = process.env.DEMO_MODE === '1';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
@@ -493,6 +494,19 @@ function saveDemo() {
   fs.writeFileSync(DEMO_FILE, JSON.stringify(demo, null, 2), 'utf8');
 }
 
+// Experiencia móvil del atleta (ene 2027): Mi camino, reflexión ampliada, bienestar y Aprender.
+// Se crea más abajo, cuando ya existen prodRows, WorkoutFacts y localDateInTimeZone.
+let athleteExperience = null;
+function athleteExperienceApi() {
+  if (!athleteExperience) {
+    athleteExperience = require('./athlete-experience.js').createAthleteExperience({
+      DEMO_MODE, getDemo: () => demo, saveDemo, prodRows, WorkoutFacts,
+      localDate: () => localDateInTimeZone(),
+    });
+  }
+  return athleteExperience;
+}
+
 async function supabaseFetch(endpoint, options = {}, key = SUPABASE_SERVICE_ROLE_KEY) {
   if (!SUPABASE_URL || !key) throw Object.assign(new Error('Supabase no está configurado.'), { status: 503 });
   const response = await fetch(`${SUPABASE_URL}${endpoint}`, {
@@ -690,6 +704,8 @@ async function createAthleteMessage({ athleteId, coachUserId, senderUserId, send
   return rows[0] || row;
 }
 function numberOrNull(value, min = -Infinity, max = Infinity) {
+  // Sin respuesta (null, '' o ausente) es null, nunca 0: Number(null) daría 0 (auditoría A21).
+  if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 }
@@ -6221,6 +6237,7 @@ async function api(req, res, url) {
         console.error(`[athlete-dashboard] semana decorada: ${error.message}`);
       }
     } else athlete.week = null;
+    if (athlete.week && Array.isArray(athlete.week.workouts)) athlete.week.workouts = athleteExperienceApi().decorateWorkouts(athlete.week.workouts);
     return sendJson(res, 200, { athlete });
   }
 
@@ -6239,17 +6256,29 @@ async function api(req, res, url) {
     const activity = externalActivityId ? await activityRowByExternalId(session.athlete_id, externalActivityId) : null;
     if (externalActivityId && !activity) throw Object.assign(new Error('La actividad no pertenece a este deportista.'), { status: 404 });
     const workoutId = sanitiseText(body.workout_id, 80) || activity?.workout_id || null;
+    // Editar o repetir la valoración de una sesión actualiza su registro (antes, sin actividad, se creaba otro).
+    const existing = externalActivityId
+      ? await feedbackForActivity(session.athlete_id, { ...activity, workout_id: workoutId })
+      : workoutId ? await feedbackForActivity(session.athlete_id, { workout_id: workoutId, intervals_activity_id: null }) : null;
+    // Un campo que no viene en la petición conserva su valor anterior; null explícito lo borra (revisión PR 203).
+    const has = key => Object.prototype.hasOwnProperty.call(body, key);
+    const pick = key => (has(key) || !existing ? body[key] : existing[key]);
+    const commentText = pick('comment');
     const storedComment = externalActivityId && !workoutId
-      ? `${ACTIVITY_FEEDBACK_PREFIX}${JSON.stringify({ activity_id: externalActivityId, comment: sanitiseText(body.comment, 1600) })}`
-      : sanitiseText(body.comment, 2000);
+      ? `${ACTIVITY_FEEDBACK_PREFIX}${JSON.stringify({ activity_id: externalActivityId, comment: sanitiseText(commentText, 1600) })}`
+      : sanitiseText(commentText, 2000);
+    const statusIn = pick('status');
     const log = {
       id: crypto.randomUUID(), athlete_id: session.athlete_id, workout_id: workoutId,
-      status: ['completed', 'partial', 'skipped'].includes(body.status) ? body.status : 'completed',
-      actual_duration_min: numberOrNull(body.actual_duration_min, 0, 1000), rpe: numberOrNull(body.rpe, 1, 10), pain: numberOrNull(body.pain, 0, 10),
-      feeling: ['muy_bien', 'bien', 'normal', 'mal'].includes(body.feeling) ? body.feeling : null, pain_area: sanitiseText(body.pain_area, 180) || null,
+      status: ['completed', 'partial', 'skipped'].includes(statusIn) ? statusIn : 'completed',
+      actual_duration_min: numberOrNull(pick('actual_duration_min'), 0, 1000), rpe: numberOrNull(pick('rpe'), 1, 10), pain: numberOrNull(pick('pain'), 0, 10),
+      feeling: ['muy_bien', 'bien', 'normal', 'mal'].includes(pick('feeling')) ? pick('feeling') : null, pain_area: sanitiseText(pick('pain_area'), 180) || null,
       comment: storedComment, created_at: new Date().toISOString(),
     };
-    const existing = externalActivityId ? await feedbackForActivity(session.athlete_id, { ...activity, workout_id: workoutId }) : null;
+    // La actividad del reloj elegida queda vinculada de verdad a la sesión (se mantiene al recargar).
+    if (externalActivityId && workoutId && String(activity.workout_id || '') !== String(workoutId)) {
+      await linkActivityToWorkout(session.athlete_id, externalActivityId, workoutId);
+    }
     if (existing) {
       log.id = existing.id;
       log.created_at = existing.created_at || log.created_at;
@@ -6264,6 +6293,20 @@ async function api(req, res, url) {
     return sendJson(res, existing ? 200 : 201, { log: publicFeedbackLog(log) });
   }
 
+  // Coach: reflexión ampliada de las sesiones de un atleta (piernas, fuerza, plan seguido, repeticiones), sin nota privada.
+  const coachReflectionMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/session-reflections$/);
+  if (coachReflectionMatch && method === 'GET') {
+    const athleteId = decodeURIComponent(coachReflectionMatch[1]);
+    await ensureCoachAccess(session, athleteId);
+    return sendJson(res, 200, { reflections: await athleteExperienceApi().coachReflections(athleteId, url.searchParams.get('workout_ids')) });
+  }
+
+  if (pathname.startsWith('/api/athlete/')) {
+    requireRole(session, 'athlete');
+    const handled = await athleteExperienceApi().handle(session, pathname, method, url, readJson, req);
+    if (handled) return sendJson(res, handled.status, handled.body);
+  }
+
   throw Object.assign(new Error('Ruta no encontrada.'), { status: 404 });
 }
 
@@ -6272,11 +6315,34 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
 };
 
+// Piloto del diseño móvil del atleta (revisión PR 203): solo lo ven las cuentas de RUNFLOW_UI_MOVIL_PILOT (ids de usuario,
+// ids de atleta o correos, separados por comas). RUNFLOW_UI_MOVIL=off lo apaga para todos al instante (sin desplegar
+// código, solo reiniciar). En modo demostración, sin lista, lo ven todos. El resto de atletas sigue con el diseño actual.
+function movilPilotFor(session) {
+  if (String(process.env.RUNFLOW_UI_MOVIL || '').toLowerCase() === 'off') return false;
+  const list = String(process.env.RUNFLOW_UI_MOVIL_PILOT || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  if (!list.length) return DEMO_MODE;
+  if (!session) return false;
+  const mine = [session.user?.id, session.user?.email, session.athlete_id].filter(Boolean).map(x => String(x).toLowerCase());
+  return mine.some(x => list.includes(x));
+}
+async function serveAthleteHtml(req, res) {
+  let pilot = false;
+  try { pilot = movilPilotFor(await requireSession(req, res)); } catch { pilot = false; }
+  fs.readFile(path.join(PUBLIC_DIR, 'athlete.html'), 'utf8', (error, html) => {
+    if (error) return sendText(res, 404, 'Archivo no encontrado.');
+    const out = pilot ? html.replace('<html lang="es"', '<html lang="es" data-runflow-ui-movil="1"') : html;
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', ...securityHeaders() });
+    res.end(out);
+  });
+}
+
 function serveStatic(req, res, url) {
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === '/') pathname = '/index.html';
   if (pathname === '/coach') pathname = '/coach.html';
   if (pathname === '/athlete') pathname = '/athlete.html';
+  if (pathname === '/athlete.html') return serveAthleteHtml(req, res);
   if (pathname === '/football') pathname = '/football.html';
   if (pathname === '/login') pathname = '/login.html';
   if (pathname === '/activate') pathname = '/activate.html';
