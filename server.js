@@ -21,7 +21,8 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
-const DEMO_FILE = path.join(DATA_DIR, 'demo-state.json');
+// DATA_DIR opcional (como football-api-hook.js): las pruebas usan una copia aislada del estado de demostración.
+const DEMO_FILE = path.join(process.env.DATA_DIR || DATA_DIR, 'demo-state.json');
 const DEMO_MODE = process.env.DEMO_MODE === '1';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
@@ -493,6 +494,19 @@ function saveDemo() {
   fs.writeFileSync(DEMO_FILE, JSON.stringify(demo, null, 2), 'utf8');
 }
 
+// Experiencia móvil del atleta (ene 2027): Mi camino, reflexión ampliada, bienestar y Aprender.
+// Se crea más abajo, cuando ya existen prodRows, WorkoutFacts y localDateInTimeZone.
+let athleteExperience = null;
+function athleteExperienceApi() {
+  if (!athleteExperience) {
+    athleteExperience = require('./athlete-experience.js').createAthleteExperience({
+      DEMO_MODE, getDemo: () => demo, saveDemo, prodRows, WorkoutFacts,
+      localDate: () => localDateInTimeZone(),
+    });
+  }
+  return athleteExperience;
+}
+
 async function supabaseFetch(endpoint, options = {}, key = SUPABASE_SERVICE_ROLE_KEY) {
   if (!SUPABASE_URL || !key) throw Object.assign(new Error('Supabase no está configurado.'), { status: 503 });
   const response = await fetch(`${SUPABASE_URL}${endpoint}`, {
@@ -690,6 +704,8 @@ async function createAthleteMessage({ athleteId, coachUserId, senderUserId, send
   return rows[0] || row;
 }
 function numberOrNull(value, min = -Infinity, max = Infinity) {
+  // Sin respuesta (null, '' o ausente) es null, nunca 0: Number(null) daría 0 (auditoría A21).
+  if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 }
@@ -6221,6 +6237,7 @@ async function api(req, res, url) {
         console.error(`[athlete-dashboard] semana decorada: ${error.message}`);
       }
     } else athlete.week = null;
+    if (athlete.week && Array.isArray(athlete.week.workouts)) athlete.week.workouts = athleteExperienceApi().decorateWorkouts(athlete.week.workouts);
     return sendJson(res, 200, { athlete });
   }
 
@@ -6249,7 +6266,10 @@ async function api(req, res, url) {
       feeling: ['muy_bien', 'bien', 'normal', 'mal'].includes(body.feeling) ? body.feeling : null, pain_area: sanitiseText(body.pain_area, 180) || null,
       comment: storedComment, created_at: new Date().toISOString(),
     };
-    const existing = externalActivityId ? await feedbackForActivity(session.athlete_id, { ...activity, workout_id: workoutId }) : null;
+    // Editar o repetir la valoración de una sesión actualiza su registro (antes, sin actividad, se creaba otro).
+    const existing = externalActivityId
+      ? await feedbackForActivity(session.athlete_id, { ...activity, workout_id: workoutId })
+      : workoutId ? await feedbackForActivity(session.athlete_id, { workout_id: workoutId, intervals_activity_id: null }) : null;
     if (existing) {
       log.id = existing.id;
       log.created_at = existing.created_at || log.created_at;
@@ -6262,6 +6282,12 @@ async function api(req, res, url) {
     else await prodRows('manual_session_logs', '', { method: 'POST', body: log });
     if (!DEMO_MODE) dailyPerformanceSnapshot(session.athlete_id, localDateInTimeZone()).catch(() => {});
     return sendJson(res, existing ? 200 : 201, { log: publicFeedbackLog(log) });
+  }
+
+  if (pathname.startsWith('/api/athlete/')) {
+    requireRole(session, 'athlete');
+    const handled = await athleteExperienceApi().handle(session, pathname, method, url, readJson, req);
+    if (handled) return sendJson(res, handled.status, handled.body);
   }
 
   throw Object.assign(new Error('Ruta no encontrada.'), { status: 404 });

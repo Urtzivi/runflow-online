@@ -738,7 +738,7 @@
   });
 
   // Para athlete-extras.js (señal del día, hábitos, mapa, Mi año).
-  window.RunflowNC = { cache, athlete, getJson, shareImage, roundRect, dayLabel, esc };
+  window.RunflowNC = { cache, athlete, getJson, shareImage, roundRect, dayLabel, esc, shareCard };
   installEvolutionView();
   document.addEventListener('runflow:athlete-dashboard-ready', () => renderHoy());
   if (athlete()) renderHoy();
