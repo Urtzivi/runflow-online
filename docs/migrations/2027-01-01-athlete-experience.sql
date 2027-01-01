@@ -2,8 +2,10 @@
 -- Script REVISABLE: no se ha aplicado en producción. Aplicarlo solo tras la revisión de Urtzi.
 -- Crea tres tablas nuevas, sin tocar ninguna existente. Todas las columnas de respuesta admiten NULL:
 -- «sin respuesta» nunca se guarda como 0.
--- Acceso: el servidor usa service_role. RLS activado y sin políticas (mismo criterio que el resto de tablas):
--- ni anon ni authenticated pueden leerlas directamente.
+-- Acceso: el servidor usa service_role. RLS activado y sin políticas: ni anon ni authenticated pueden leerlas
+-- directamente (las tablas existentes sí tienen políticas; estas tres solo las lee y escribe el servidor).
+-- Revisado contra el esquema real (solo lectura, 1 ene 2027): athletes.id es uuid, gen_random_uuid() existe y
+-- ninguna de las tres tablas existe todavía. Instrucciones: docs/migrations/2027-01-01-INSTRUCCIONES.md
 -- Reversión: docs/migrations/2027-01-01-athlete-experience.rollback.sql
 
 begin;

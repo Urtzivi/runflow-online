@@ -39,9 +39,13 @@ Supabase; en las capturas se simuló su respuesta. Lo mismo con «Nivel de forma
 instantáneas) y con Mi forma (no conserva el pulso en reposo/máximo de cada actividad): se sirvió lo que calcula
 `form-metrics.js` con las mismas actividades sintéticas.
 
+## Piloto y revisión del PR 203
+
+Desde la revisión del 1 ene 2027 el diseño nuevo solo arranca en las cuentas de `RUNFLOW_UI_MOVIL_PILOT` (el servidor marca la página). `RUNFLOW_UI_MOVIL=off` lo apaga para todos. Informe completo, pruebas antes/después, qué llega al entrenador y cómo activar y revertir: [`ATLETA_MOVIL_REVISION.md`](ATLETA_MOVIL_REVISION.md).
+
 ## Cómo volver al diseño anterior
 
-- Perfil → «Aspecto de la app» → **Volver al diseño anterior** (y «Probar la nueva versión» para volver).
+- Perfil → «Aspecto de la app» → **Volver al diseño anterior** (y «Probar la nueva versión» para volver; solo en cuentas del piloto).
 - Enlace directo: `?ui=anterior` (vuelve con `?ui=movil`). Se guarda en `localStorage.runflow_ui_movil`.
 - Quien ya tenía el diseño clásico (`runflow_ui=clasica`) lo sigue teniendo.
 - Ambos diseños leen y escriben los mismos registros (A24). Retirar la capa = quitar las cuatro líneas de `athlete.html`.

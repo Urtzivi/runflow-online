@@ -106,6 +106,7 @@ function renderSubjective(){
 // El diseño móvil (athlete-movil.js) se carga después: se decide con la misma preferencia que usa ese archivo.
 function mobileDesign(){
   if(document.body.classList.contains('mv-on'))return true;
+  if(document.documentElement.dataset.runflowUiMovil!=='1')return false; // fuera del piloto: todo como siempre
   try{
     const p=new URLSearchParams(location.search).get('ui');
     if(p==='anterior'||p==='clasica')return false;

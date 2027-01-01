@@ -638,6 +638,26 @@ async function persistCalendarWeek(weekStart, publish = false, quiet = false) {
   return data;
 }
 
+// Reflexión ampliada que el atleta guarda desde la app móvil (sin su nota privada, que el servidor nunca envía).
+const FOCUS_LABEL = { sentadilla: 'Sentadilla', bisagra: 'Bisagra de cadera', saltos: 'Saltos', cargas_pesadas: 'Cargas pesadas', circuito: 'Circuito', cerca_del_fallo: 'Cerca del fallo', tren_superior: 'Tren superior', core: 'Core', movilidad: 'Movilidad' };
+async function loadCoachReflection(workoutId) {
+  try {
+    const data = await api(`/api/coach/athletes/${state.athlete.id}/session-reflections?workout_ids=${encodeURIComponent(workoutId)}`);
+    const r = data.reflections && data.reflections[workoutId];
+    const box = $('athleteFeedbackBox');
+    if (!r || !box || state.editingSession?.workoutId !== workoutId) return;
+    const plan = { A: 'Plan A (previsto)', B: 'Plan B', C: 'Plan C', stop: 'Interrumpió ante una señal de alarma' }[r.plan_variant] || null;
+    const parts = [
+      r.legs_load ? `<div><span>Piernas</span><strong>${r.legs_load}/5</strong></div>` : '',
+      plan ? `<div><span>Plan seguido</span><strong>${escapeHtml(plan)}</strong></div>` : '',
+      r.done_reps !== null && r.planned_reps ? `<div><span>Repeticiones</span><strong>${r.done_reps} de ${r.planned_reps}${r.dose_pct !== null ? ` (${r.dose_pct} %)` : ''}</strong></div>` : '',
+      r.instruction_followed !== null ? `<div><span>Instrucción</span><strong>${r.instruction_followed ? 'Seguida' : 'No seguida'}</strong></div>` : '',
+    ].join('');
+    const focus = Array.isArray(r.strength_focus) && r.strength_focus.length ? `<p><b>Fuerza trabajada:</b> ${r.strength_focus.map(f => escapeHtml(FOCUS_LABEL[f] || f)).join(', ')}</p>` : '';
+    if (parts || focus) box.insertAdjacentHTML('beforeend', `${parts ? `<div class="coach-feedback-grid">${parts}</div>` : ''}${focus}`);
+  } catch (error) { /* migración pendiente o sin datos: el resto de la valoración ya se ve */ }
+}
+
 function openSessionModal(workoutId = null, date = null) {
   const targetDate = date || state.calendar.selectedWeekStart;
   const weekStart = isoMonday(parseLocalDate(targetDate));
@@ -687,6 +707,7 @@ function openSessionModal(workoutId = null, date = null) {
     $('athleteFeedbackBox').classList.toggle('hidden', !feedback);
     $('athleteFeedbackBox').innerHTML = feedback ? `<strong>Feedback del deportista</strong><div class="coach-feedback-grid"><div><span>Resultado</span><strong>${escapeHtml(({ completed: 'Completada', partial: 'Parcial', skipped: 'No realizada' })[feedback.status] || feedback.status || '—')}</strong></div><div><span>RPE</span><strong>${feedback.rpe ?? '—'}/10</strong></div><div><span>Sensaciones</span><strong>${escapeHtml(({ muy_bien: 'Muy buenas', bien: 'Buenas', normal: 'Normales', mal: 'Malas' })[feedback.feeling] || '—')}</strong></div><div><span>Molestia</span><strong>${feedback.pain ?? '—'}/10</strong></div></div>${feedback.pain_area ? `<p><b>Zona:</b> ${escapeHtml(feedback.pain_area)}</p>` : ''}${feedback.comment ? `<p>${escapeHtml(feedback.comment)}</p>` : ''}` : '';
   }
+  if (feedback && existing && $('athleteFeedbackBox')) loadCoachReflection(existing.id);
   $('deleteSessionModal').classList.toggle('hidden', !existing);
   renderCentralBlocks();
   renderStrengthExercises();

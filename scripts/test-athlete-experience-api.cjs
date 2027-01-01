@@ -20,7 +20,11 @@ const demoState = () => JSON.parse(fs.readFileSync(path.join(dir, 'demo-state.js
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-movil-'));
-  fs.copyFileSync(path.join(ROOT, 'data', 'demo-state.json'), path.join(dir, 'demo-state.json'));
+  const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'demo-state.json'), 'utf8'));
+  // Una actividad del reloj dentro de la semana de prueba, sin vincular (para probar la vinculación elegida).
+  const act = state.activities.find(a => a.athlete_id === 'a-urtzi');
+  Object.assign(act, { intervals_activity_id: 'demo-link-test', activity_date: '2026-11-04T18:00:00Z', workout_id: null });
+  fs.writeFileSync(path.join(dir, 'demo-state.json'), JSON.stringify(state));
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, DEMO_MODE: '1', PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR: dir, NO_PROXY: '127.0.0.1' }, stdio: 'ignore' });
   for (let i = 0; i < 50; i += 1) { try { if ((await fetch(`${BASE}/health`)).ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
   throw new Error('El servidor no arrancó');
@@ -103,4 +107,58 @@ test('Mi camino: solo lectura, objetivo real y sin temporada inventada', async (
 test('las rutas nuevas exigen sesión', async () => {
   const response = await fetch(`${BASE}/api/athlete/journey`);
   assert.equal(response.status, 401);
+});
+
+// ---------- Revisión PR 203 · punto 2: no perder información al editar ----------
+test('R11 · editar solo el comentario conserva minutos, esfuerzo, dolor, zona y sensaciones', async () => {
+  const dash = await call('u-urtzi', 'GET', '/api/athlete/dashboard?week_start=2026-11-02');
+  const w = dash.data.athlete.week.workouts.find(x => x.title === 'Trail largo');
+  await call('u-urtzi', 'POST', '/api/athlete/manual-log', { workout_id: w.id, status: 'completed', actual_duration_min: 105, rpe: 8, pain: 4, pain_area: 'gemelo derecho', feeling: 'normal', comment: 'Duro' });
+  const r = await call('u-urtzi', 'POST', '/api/athlete/manual-log', { workout_id: w.id, status: 'completed', actual_duration_min: 105, rpe: 8, comment: 'Duro, pero bien' });
+  assert.equal(r.status, 200);
+  const log = demoState().manual_logs.find(l => l.workout_id === w.id);
+  assert.equal(log.pain, 4); assert.equal(log.pain_area, 'gemelo derecho'); assert.equal(log.feeling, 'normal'); assert.equal(log.comment, 'Duro, pero bien');
+  // null explícito = borrar (y nunca 0).
+  await call('u-urtzi', 'POST', '/api/athlete/manual-log', { workout_id: w.id, status: 'completed', actual_duration_min: 105, rpe: 8, pain: null, pain_area: '' });
+  const log2 = demoState().manual_logs.find(l => l.workout_id === w.id);
+  assert.equal(log2.pain, null); assert.equal(log2.pain_area, null); assert.equal(log2.comment, 'Duro, pero bien');
+});
+
+test('R12 · reflexión: guardar un campo no borra los demás; null explícito borra; reintento sin duplicar', async () => {
+  await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-keep', legs_load: 4, private_note: 'Solo para mí', plan_variant: 'B', planned_reps: 5, done_reps: 3 });
+  const r = await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-keep', legs_load: 2 });
+  assert.equal(r.data.reflection.legs_load, 2); assert.equal(r.data.reflection.private_note, 'Solo para mí'); assert.equal(r.data.reflection.dose_pct, 60);
+  await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-keep', legs_load: 2 });
+  const rows = demoState().session_reflections.filter(x => x.ref_key === 'w:w-keep');
+  assert.equal(rows.length, 1);
+  const c = await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-keep', private_note: null });
+  assert.equal(c.data.reflection.private_note, null); assert.equal(c.data.reflection.legs_load, 2);
+  const empty = await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-keep' });
+  assert.equal(empty.status, 400, 'sin campos no se toca nada');
+  const list = await call('u-ibon', 'GET', '/api/athlete/session-reflection?workout_ids=w-keep,otra');
+  assert.equal(list.data.reflections['w-keep'].legs_load, 2); assert.equal(list.data.reflections.otra, undefined);
+  const other = await call('u-urtzi', 'GET', '/api/athlete/session-reflection?workout_ids=w-keep');
+  assert.deepEqual(other.data.reflections, {});
+});
+
+test('R13 · la actividad del reloj elegida queda vinculada a la sesión y se mantiene al recargar', async () => {
+  const dash = await call('u-urtzi', 'GET', '/api/athlete/dashboard?week_start=2026-11-02');
+  const w = dash.data.athlete.week.workouts.find(x => x.title === 'Umbral controlado');
+  const r = await call('u-urtzi', 'POST', '/api/athlete/manual-log', { workout_id: w.id, activity_id: 'demo-link-test', status: 'completed', actual_duration_min: 50, rpe: 7 });
+  assert.ok([200, 201].includes(r.status));
+  assert.equal(demoState().activities.find(a => a.intervals_activity_id === 'demo-link-test').workout_id, w.id);
+  const again = await call('u-urtzi', 'GET', '/api/athlete/dashboard?week_start=2026-11-02');
+  const w2 = again.data.athlete.week.workouts.find(x => x.id === w.id);
+  assert.ok((w2.activities || []).some(a => a.intervals_activity_id === 'demo-link-test'));
+});
+
+test('R14 · el entrenador ve piernas, plan y repeticiones de su atleta, nunca la nota privada; el atleta no usa la ruta del Coach', async () => {
+  await call('u-ibon', 'POST', '/api/athlete/session-reflection', { workout_id: 'w-coach', legs_load: 5, strength_focus: ['sentadilla'], plan_variant: 'B', planned_reps: 5, done_reps: 3, private_note: 'No lo leas' });
+  const r = await call('u-urtzi', 'GET', '/api/coach/athletes/a-ibon/session-reflections?workout_ids=w-coach');
+  assert.equal(r.status, 200);
+  const row = r.data.reflections['w-coach'];
+  assert.equal(row.legs_load, 5); assert.deepEqual(row.strength_focus, ['sentadilla']); assert.equal(row.plan_variant, 'B'); assert.equal(row.dose_pct, 60);
+  assert.equal('private_note' in row, false); assert.equal(JSON.stringify(r.data).includes('No lo leas'), false);
+  const denied = await call('u-ibon', 'GET', '/api/coach/athletes/a-ibon/session-reflections?workout_ids=w-coach');
+  assert.ok([401, 403].includes(denied.status));
 });

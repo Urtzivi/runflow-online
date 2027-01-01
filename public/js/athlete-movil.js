@@ -12,10 +12,15 @@
   const qa = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const comma = (v, d = 1) => String(Math.round(v * 10 ** d) / 10 ** d).replace('.', ',');
 
   // ---------- Interruptor ----------
+  // Piloto: el servidor marca <html data-runflow-ui-movil="1"> solo para las cuentas del piloto. Sin esa marca, nadie
+  // ve el diseño nuevo (ni con ?ui=movil): el resto de atletas sigue exactamente igual.
+  const PILOT = document.documentElement.dataset.runflowUiMovil === '1';
   function readChoice() {
+    if (!PILOT) return 'off';
     try {
       const p = new URLSearchParams(location.search).get('ui');
       if (p === 'anterior' || p === 'clasica') localStorage.setItem(KEY, 'off');
@@ -37,7 +42,7 @@
       location.replace(location.pathname);
     });
   }
-  installSwitch();
+  if (PILOT) installSwitch();
   const classicChosen = (() => { try { return localStorage.getItem('runflow_ui') === 'clasica'; } catch { return false; } })();
   if (choice === 'off' || classicChosen || !M || !I || !Seq) return;
 
@@ -52,7 +57,7 @@
   const cache = { owner: null, week: null, journey: undefined, form: undefined, perf: undefined, evo: undefined, checkin: undefined, wellness: undefined, lessons: null, share: {}, reflections: {}, nextWeek: undefined, errors: {} };
   function resetForOwner(id) {
     if (cache.owner === id) return;
-    Object.assign(cache, { owner: id, week: null, journey: undefined, form: undefined, perf: undefined, evo: undefined, checkin: undefined, wellness: undefined, lessons: null, share: {}, reflections: {}, nextWeek: undefined, errors: {} });
+    Object.assign(cache, { owner: id, week: null, journey: undefined, form: undefined, perf: undefined, evo: undefined, checkin: undefined, wellness: undefined, lessons: null, share: {}, reflections: {}, refLoading: false, refFailed: false, nextWeek: undefined, errors: {} });
     try {
       const prev = localStorage.getItem('rf_mv_owner');
       if (prev && prev !== id) Object.keys(localStorage).filter(k => k.startsWith('rf_mv_')).forEach(k => localStorage.removeItem(k));
@@ -290,7 +295,7 @@
     const cells = names.map((n, i) => {
       const d = M.addDays(week.week_start, i);
       const list = workoutsOn(week, d).filter(w => !M.isRestWorkout(w));
-      const sts = list.map(w => M.sessionStatus(w, { today: today() }));
+      const sts = list.map(w => M.sessionStatus(w, { today: today(), reflection: cache.reflections[w.id] || null }));
       const cls = !list.length ? 'rest' : sts.every(s => ['completed', 'partial', 'adapted', 'changed', 'interrupted'].includes(s)) ? 'done' : sts.includes('unconfirmed') ? 'unk' : sts.every(s => s.startsWith('optional')) ? 'opt' : 'todo';
       const sym = { rest: '·', done: '✓', unk: '?', opt: '', todo: '' }[cls];
       const label = `${dayLong(d)}: ${list.length ? list.map((w, k) => `${w.title}, ${M.STATUS_LABEL[sts[k]]}`).join('; ') : 'sin sesión'}`;
@@ -547,10 +552,11 @@
     const w = id ? findWorkout(id) : null;
     if (!w && !activityId) return;
     const log = w?.manual_log || null;
-    let reflection = null, reflectionPending = false;
+    let reflection = null, reflectionPending = false, reflectionReadFailed = false;
     if (w) {
       try { reflection = (await getJson(`/api/athlete/session-reflection?workout_id=${encodeURIComponent(w.id)}`)).reflection; cache.reflections[w.id] = reflection; }
-      catch (error) { reflectionPending = Boolean(error.pending); }
+      // Una lectura fallida NO es «no hay datos»: solo se enviará lo que el atleta cambie y el servidor conserva el resto.
+      catch (error) { reflectionPending = Boolean(error.pending); reflectionReadFailed = !error.pending; }
     }
     const facts = w ? M.sessionFacts(w) : { alternatives: [] };
     const linked = (w?.activities || []);
@@ -564,11 +570,23 @@
       pain: log?.pain ?? null, painArea: log?.pain_area || '', comment: log?.comment || '',
       legs: reflection?.legs_load ?? null, focus: reflection?.strength_focus || [], variant: reflection?.plan_variant || null,
       plannedReps: reflection?.planned_reps ?? centralReps(w), doneReps: reflection?.done_reps ?? null,
-      privateNote: reflection?.private_note || '', hadReflection: Boolean(reflection), reflectionPending,
+      privateNote: reflection?.private_note || '', hadReflection: Boolean(reflection), reflectionPending, reflectionReadFailed,
       pickActivity: sameDay.length && !linked.length ? '' : null, sameDay, linked, facts, isEdit: Boolean(log),
       planned: w ? Seq.displayMinutes(w).minutes : null, strength: w ? M.isStrengthWorkout(w) : false,
     };
+    logDraft.initial = M.draftSnapshot(logDraft);
     drawLog(w);
+  }
+  // Valores editables de la hoja: lo que no cambie respecto a lo que se abrió no se envía (el servidor lo conserva).
+  // Parte ampliada pendiente de guardar (p. ej. sin conexión): se conserva por atleta y se reintenta sin duplicar.
+  async function retryPendingExtended({ silent = false } = {}) {
+    const p = lsGet('pending_ext'); if (!p || !p.workout_id) return null;
+    try {
+      const r = await getJson('/api/athlete/session-reflection', { method: 'POST', body: JSON.stringify(p) });
+      cache.reflections[p.workout_id] = r.reflection; lsSet('pending_ext', null);
+      if (!silent) toast('Parte ampliada guardada.', 'success');
+      return r.reflection;
+    } catch (error) { if (!silent) toast(error.pending ? 'Sigue pendiente: falta activar la base de datos nueva.' : `Todavía no se ha podido guardar: ${error.message}`, 'error'); return null; }
   }
   const centralReps = w => { const b = w ? Seq.realBlocks(w).find(x => x.type === 'central') : null; return b ? Math.round(num(b.repetitions) || 1) : null; };
   function scaleButtons(field, from, to, value, labels) {
@@ -587,6 +605,7 @@
       ${d.isEdit ? '<p class="mv-mut">Estás editando tu valoración. Lo que no cambies se conserva.</p>' : ''}
       ${d.linked.length ? `<p class="mv-mut">Vinculada a: ${d.linked.map(a => `${esc(a.name || 'actividad')} (${esc(dayShort(a.activity_date || w.workout_date))})`).join(', ')}.</p>` : ''}
       ${d.pickActivity !== null ? `<div class="mv-field"><span class="mv-label">¿Con qué actividad del reloj la hiciste?</span><div class="mv-chips">${d.sameDay.map(a => `<button type="button" class="mv-chip" data-mv-f="pick" data-v="${esc(a.intervals_activity_id)}" aria-pressed="${d.pickActivity === a.intervals_activity_id}">${esc(a.name || 'Actividad')} · ${minLabel(Math.round((a.duration_sec || 0) / 60))}</button>`).join('')}<button type="button" class="mv-chip" data-mv-f="pick" data-v="" aria-pressed="${d.pickActivity === ''}">Ninguna de estas</button></div></div>` : ''}
+      ${d.reflectionReadFailed ? '<div class="mv-note warn"><span>No hemos podido leer tu valoración ampliada anterior. Lo que no cambies ahora se conserva tal como estaba.</span></div>' : ''}
       <div class="mv-field"><span class="mv-label" id="mvLogStatusL">¿Cómo te ha ido?</span><div class="mv-chips" role="group" aria-labelledby="mvLogStatusL">${statusOpts.map(([v, l]) => `<button type="button" class="mv-chip" data-mv-f="status" data-v="${v}" aria-pressed="${d.status === v}">${l}</button>`).join('')}</div></div>
       ${!skipped ? `
       <div class="mv-field"><label for="mvLogMin">Tiempo realizado (min)</label><div class="mv-stepper"><button type="button" data-mv-step="-5" aria-label="Cinco minutos menos">−</button><input id="mvLogMin" class="mv-input" type="number" inputmode="numeric" min="0" max="600" value="${d.minutes ?? ''}" placeholder="${d.planned ? `Previsto: ${Math.round(d.planned)}` : 'Minutos'}"><button type="button" data-mv-step="5" aria-label="Cinco minutos más">+</button></div>${d.planned && d.minutes === null ? `<button type="button" class="mv-link" data-mv-f="useplanned" data-v="${Math.round(d.planned)}">Usar los ${Math.round(d.planned)} min previstos</button>` : ''}</div>
@@ -599,7 +618,7 @@
         ${d.painAsked === 'yes' ? `${scaleButtons('pain', 1, 10, d.pain)}<div class="mv-scale-ends"><span>1 leve</span><span>10 insoportable</span></div><label for="mvLogArea" class="mv-mut">¿Dónde?</label><input id="mvLogArea" class="mv-input" type="text" maxlength="180" value="${esc(d.painArea)}" placeholder="Ej.: gemelo derecho">` : ''}</div>` : ''}
       <div class="mv-field"><label for="mvLogComment">Comentario para tu entrenador <span class="mv-who">· lo verá tu entrenador</span></label><textarea id="mvLogComment" maxlength="1600" placeholder="Qué ha ido bien, qué cambiarías…">${esc(d.comment)}</textarea></div>
       <div class="mv-field"><label for="mvLogPrivate">Nota personal <span class="mv-who">· solo para ti, tu entrenador no la ve</span></label><textarea id="mvLogPrivate" maxlength="2000" placeholder="¿Qué te gustaría recordar?">${esc(d.privateNote)}</textarea>${d.reflectionPending ? '<p class="mv-mut mv-small">La nota personal aún no se puede guardar: falta activar la base de datos nueva.</p>' : ''}</div>
-      <div class="mv-dest"><b>Quién verá lo que guardas</b><span>Tu entrenador: resultado, tiempo, esfuerzo, piernas, sensaciones, dolor y el comentario.</span><span>Solo tú: la nota personal.</span><span>Guardar no envía ningún mensaje. Para escribir a tu entrenador usa Mensajes.</span></div>
+      <div class="mv-dest"><b>Quién verá lo que guardas</b><span>Tu entrenador: resultado, tiempo, esfuerzo, sensaciones, dolor, zona y el comentario; también piernas, fuerza trabajada, plan seguido y repeticiones${d.reflectionPending ? ' (estas cuatro, cuando se active la base de datos nueva)' : ''}.</span><span>Solo tú: la nota personal.</span><span>Guardar no envía ningún mensaje. Para escribir a tu entrenador usa Mensajes.</span></div>
       <p class="mv-form-error" id="mvLogErr" role="alert"></p>
       <button type="button" class="mv-btn" data-mv-log-save>${d.isEdit ? 'Guardar cambios' : 'Guardar valoración'}</button>`;
     sheet('mvLogSheet', w ? (d.isEdit ? 'Editar la valoración' : '¿Cómo te ha ido?') : 'Valorar actividad', body, { label: w ? w.title : '' });
@@ -647,22 +666,17 @@
     saving = true;
     const btn = q('[data-mv-log-save]'); if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
     const activityId = d.activityId || d.pickActivity || null;
-    const core = {
-      workout_id: d.workoutId, activity_id: activityId, status: d.status,
-      actual_duration_min: d.status === 'skipped' ? null : d.minutes,
-      rpe: d.status === 'skipped' ? null : d.rpe, feeling: d.status === 'skipped' ? null : d.feeling,
-      pain: d.status === 'skipped' ? null : (d.painAsked === 'no' ? 0 : d.painAsked === 'yes' ? d.pain : null),
-      pain_area: d.painAsked === 'yes' ? d.painArea : '', comment: d.comment,
-    };
+    const { core, extended } = M.buildLogPayload(d, { activityId });
     try {
       const saved = await getJson('/api/athlete/manual-log', { method: 'POST', body: JSON.stringify(core) });
       let extraMsg = '';
-      const extended = { legs_load: d.legs, strength_focus: d.focus, plan_variant: d.variant, planned_reps: d.plannedReps, done_reps: d.doneReps, private_note: d.privateNote };
-      const hasExtended = d.legs !== null || d.focus.length || d.variant || d.doneReps !== null || d.privateNote;
-      if (d.workoutId && (hasExtended || d.hadReflection)) {
-        const dose = M.doseSummary({ plan_variant: d.variant, planned: d.plannedReps, done: d.doneReps, authorized: d.facts.alternatives });
-        try { const r = await getJson('/api/athlete/session-reflection', { method: 'POST', body: JSON.stringify({ workout_id: d.workoutId, ...extended, instruction_followed: dose.instruction_followed }) }); cache.reflections[d.workoutId] = r.reflection; }
-        catch (error) { extraMsg = error.pending ? ' Las piernas, el plan seguido y la nota personal no se han podido guardar todavía (falta activar la base de datos nueva).' : ` No se pudo guardar la parte ampliada: ${error.message}`; }
+      if (d.workoutId && Object.keys(extended).length) {
+        const payload = { workout_id: d.workoutId, ...extended };
+        try { const r = await getJson('/api/athlete/session-reflection', { method: 'POST', body: JSON.stringify(payload) }); cache.reflections[d.workoutId] = r.reflection; lsSet('pending_ext', null); }
+        catch (error) {
+          lsSet('pending_ext', payload); // se conserva el borrador: «Reintentar» lo guarda sin duplicar (una fila por sesión)
+          extraMsg = error.pending ? ' Las piernas, el plan seguido y la nota personal quedan guardados en este teléfono hasta que se active la base de datos nueva.' : ` La parte ampliada no se ha guardado (${error.message}). La conservamos en este teléfono: pulsa «Reintentar la parte ampliada».`;
+        }
       }
       const w = d.workoutId ? findWorkout(d.workoutId) : null;
       if (w) { w.manual_log = saved.log; if (d.status !== 'skipped' && w.execution_status === 'planned') w.execution_status = d.status; if (d.status === 'skipped') w.execution_status = 'skipped'; }
@@ -685,6 +699,7 @@
       ${log.comment ? `<p style="overflow-wrap:anywhere"><span class="mv-mut">Comentario para tu entrenador:</span> ${esc(log.comment)}</p>` : ''}
       ${r?.private_note ? `<p style="overflow-wrap:anywhere"><span class="mv-mut">Tu nota personal (solo tú):</span> ${esc(r.private_note)}</p>` : ''}
       ${extraMsg ? `<div class="mv-note warn"><span>${esc(extraMsg.trim())}</span></div>` : ''}
+      ${lsGet('pending_ext') ? '<button type="button" class="mv-btn pale" data-mv-retry-ext>Reintentar la parte ampliada</button>' : ''}
       ${w ? `<button type="button" class="mv-btn pale" data-mv-log="${esc(w.id)}">Editar la valoración</button>` : ''}
       <button type="button" class="mv-btn" data-mv-close-sheet>Hecho</button>`;
     sheet('mvLogSheet', 'Tu valoración', body, { label: w?.title || '' });
@@ -790,15 +805,36 @@
     const maxKm = Math.max(5, ...weeks.map(w => num(w.km) || 0));
     const kmChart = weeks.length ? `<section class="mv-card"><div class="mv-row"><h2>Kilómetros por semana</h2><span class="mv-mut">12 semanas</span></div><div class="mv-bars" role="img" aria-label="Kilómetros por semana">${weeks.map((w, i) => `<div><span>${num(w.km) ? Math.round(w.km) : ''}</span><i class="${i === weeks.length - 1 ? 'cur' : ''}" style="height:${Math.max(3, Math.round(((num(w.km) || 0) / maxKm) * 90))}px"></i><span>${i % 3 === 0 || i === weeks.length - 1 ? dayShort(w.week_start).split(' ')[0] : ''}</span></div>`).join('')}</div><small class="mv-mut">Cada barra empieza en lunes. La última es la semana en curso.</small></section>` : '';
     const stale = cache.errors.form || cache.errors.evo ? '<div class="mv-error"><b>Algunos datos no se han podido actualizar.</b><span>Lo que ves puede ser de antes.</span><button type="button" class="mv-btn line" data-mv-retry>Reintentar</button></div>' : '';
-    return `${stale}${fitPanel}${raceCard}${others}${kmChart}<div id="mvYear"></div>`;
+    // Calendario de constancia (mismo dato y regla que la vista anterior: verde = día con actividad; oscuro = ≥15 km o ≥80 min).
+    const dayMap = new Map((evo?.days || []).map(d => [d.date, d]));
+    const heat = weeks.map(w => `<div class="mv-heatcol">${Array.from({ length: 7 }, (_, i) => { const date = M.addDays(w.week_start, i); const day = dayMap.get(date); const cls = date > today() ? 'future' : day ? ((num(day.km) || 0) >= 15 || (num(day.duration_sec) || 0) >= 4800 ? 'big' : 'on') : ''; return `<i class="${cls}" title="${date}"></i>`; }).join('')}</div>`).join('');
+    const activeDays = (evo?.days || []).filter(d => weeks.length && d.date >= weeks[0].week_start).length;
+    const constancy = weeks.length ? `<section class="mv-card" aria-labelledby="mvHeatT"><div class="mv-row"><h2 id="mvHeatT">Constancia</h2><b>${activeDays} días con actividad</b></div><div class="mv-heat" role="img" aria-label="${activeDays} días con actividad en ${weeks.length} semanas">${heat}</div><p class="mv-mut mv-small">Cada columna es una semana, de lunes (arriba) a domingo. Verde: día con actividad; más oscuro: día largo.</p></section>` : '';
+    return `${stale}${fitPanel}${raceCard}${others}${kmChart}${constancy}<div id="mvYear"></div>`;
   }
 
+  // Reflexiones de la semana (plan seguido, repeticiones): necesarias para no contar una sesión interrumpida o con
+  // plan B como «completada». Se piden una vez por sesión; si falla, no se reintenta en bucle.
+  function weekReflections(week, rerender) {
+    const ids = (week?.workouts || []).filter(w => !M.isRestWorkout(w) && String(w.workout_date).slice(0, 10) <= today()).map(w => String(w.id));
+    const missing = ids.filter(id => !has(cache.reflections, id));
+    if (missing.length && !cache.refLoading && !cache.refFailed) {
+      cache.refLoading = true;
+      getJson(`/api/athlete/session-reflection?workout_ids=${missing.map(encodeURIComponent).join(',')}`)
+        .then(r => { missing.forEach(id => { cache.reflections[id] = r.reflections?.[id] || null; }); if (rerender) rerender(); })
+        .catch(() => { cache.refFailed = true; })
+        .finally(() => { cache.refLoading = false; });
+    }
+    return cache.reflections;
+  }
   async function evolutionWeek() {
     const week = currentWeek();
-    const comp = M.weekCompliance(week?.workouts || [], { today: today() });
-    const planned = (week?.workouts || []).filter(w => !M.isRestWorkout(w)).reduce((o, w) => {
+    const comp = M.weekCompliance(week?.workouts || [], { today: today(), reflections: weekReflections(week, () => { if (st()?.activeView === 'evolution') renderEvolution(); }) });
+    // Previsto: solo sesiones principales (una opcional no suma a lo «previsto», como en el cumplimiento).
+    const planned = (week?.workouts || []).filter(w => !M.isRestWorkout(w) && !M.sessionFacts(w).optional).reduce((o, w) => {
       const seq = Seq.sessionSequence(w);
       if (M.isStrengthWorkout(w)) o.strength += num(w.planned_duration_min) || 0;
+      else if (/walk|hike/i.test(String(w.sport))) o.walk += num(w.planned_duration_min) || 0;
       else if (seq.known && seq.total) { o.run += seq.run; o.walk += seq.walk; }
       else if (/run|trail/i.test(String(w.sport))) o.run += num(w.planned_duration_min) || 0;
       else o.other += num(w.planned_duration_min) || 0;
@@ -813,12 +849,12 @@
     const logs = (week?.workouts || []).map(w => w.manual_log).filter(Boolean);
     const rpes = logs.map(l => num(l.rpe)).filter(Boolean);
     const pains = logs.filter(l => num(l.pain) >= 3);
-    const unconfirmed = (week?.workouts || []).filter(w => M.sessionStatus(w, { today: today() }) === 'unconfirmed');
+    const unconfirmed = (week?.workouts || []).filter(w => M.sessionStatus(w, { today: today(), reflection: cache.reflections[w.id] || null }) === 'unconfirmed');
     const next = cache.nextWeek;
     const row = (label, plan, done, note) => `<div class="mv-li" style="cursor:default"><span>${esc(label)}${note ? `<br><small class="mv-mut">${esc(note)}</small>` : ''}</span><span style="text-align:right"><b>${done === null ? '—' : minLabel(done)}</b><br><small class="mv-mut">previsto ${plan ? minLabel(plan) : '—'}</small></span></div>`;
     return `<section class="mv-card"><div class="mv-row"><h2>${closed ? 'Semana cerrada' : 'Semana en curso'}</h2><span class="mv-mut">${week ? `${dayShort(week.week_start)} – ${dayShort(M.addDays(week.week_start, 6))}` : ''}</span></div>
         ${week ? `<p>${esc(comp.text)}</p>${comp.pct !== null ? `<div class="mv-progress" role="img" aria-label="${comp.pct} % de las sesiones principales"><i style="width:${comp.pct}%"></i></div>` : ''}` : '<p class="mv-mut">Tu entrenador todavía no ha publicado esta semana.</p>'}</section>
-      <section class="mv-card"><h2>Previsto y hecho</h2><div class="mv-list">
+      <section class="mv-card"><h2>Previsto y hecho</h2><p class="mv-mut mv-small">Previsto: sesiones principales. Lo que hagas de las opcionales suma en «hecho».</p><div class="mv-list">
         ${row('Corriendo', planned.run, share ? doneRun : null, 'Lo hecho sale de tus actividades')}
         ${planned.walk || doneWalk ? row('Andando', planned.walk, share ? doneWalk : null, 'Incluye paseos estimados por pasos') : ''}
         ${row('Fuerza', planned.strength, share ? doneStrength : null, '')}
@@ -919,14 +955,14 @@
     const host = q('#mvWeek'); const a = athlete(); if (!host || !a) return;
     const week = a.week; const ws = st()?.selectedWeekStart || monday();
     const names = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-    const comp = week ? M.weekCompliance(week.workouts || [], { today: today() }) : null;
+    const comp = week ? M.weekCompliance(week.workouts || [], { today: today(), reflections: weekReflections(week, () => { if (st()?.activeView === 'week') renderWeek(); }) }) : null;
     const nav = `<div class="mv-btns" role="group" aria-label="Cambiar de semana"><button type="button" class="mv-btn line" data-mv-wk="-7" aria-label="Semana anterior">←</button><button type="button" class="mv-btn line" data-mv-wk="0">Esta semana</button><button type="button" class="mv-btn line" data-mv-wk="7" aria-label="Semana siguiente">→</button></div>`;
     const days = week ? names.map((n, i) => {
       const d = M.addDays(week.week_start, i);
       const list = workoutsOn(week, d);
       const sessions = list.filter(w => !M.isRestWorkout(w));
       return `<div class="mv-card" style="gap:6px;${d === today() ? 'border-color:var(--mv-green);border-width:2px' : ''}"><div class="mv-row"><b>${n} ${new Date(`${d}T12:00:00`).getDate()}</b>${d === today() ? '<span class="mv-pill">Hoy</span>' : ''}</div>
-        ${sessions.length ? sessions.map(w => { const f = M.sessionFacts(w); const mins = Seq.displayMinutes(w).minutes; return `<button type="button" class="mv-li" data-mv-session="${esc(w.id)}"><span><b>${esc(w.title)}</b><br><span class="mv-mut">${[f.start_local, mins ? minLabel(mins) : null, f.optional ? 'opcional' : null, f.guided_class === 'guided' ? 'clase reservada' : null].filter(Boolean).map(esc).join(' · ')}</span></span>${statusPill(w)}</button>`; }).join('') : `<p class="mv-mut">${list.length ? 'Descanso planificado' : 'Sin sesión'}</p>`}</div>`;
+        ${sessions.length ? sessions.map(w => { const f = M.sessionFacts(w); const mins = Seq.displayMinutes(w).minutes; return `<button type="button" class="mv-li" data-mv-session="${esc(w.id)}"><span><b>${esc(w.title)}</b><br><span class="mv-mut">${[f.start_local, mins ? minLabel(mins) : null, f.optional ? 'opcional' : null, f.guided_class === 'guided' ? 'clase reservada' : null].filter(Boolean).map(esc).join(' · ')}</span></span>${statusPill(w, cache.reflections[w.id] || null)}</button>`; }).join('') : `<p class="mv-mut">${list.length ? 'Descanso planificado' : 'Sin sesión'}</p>`}</div>`;
     }).join('') : '<div class="mv-empty">No hay sesiones publicadas para esta semana. Los borradores de tu entrenador no se muestran hasta que los publica.</div>';
     host.innerHTML = `<div class="mv-intro"><h1>Mi semana</h1><p>${dayShort(week?.week_start || ws)} – ${dayShort(M.addDays(week?.week_start || ws, 6))}${cache.journey?.season?.week_index && (week?.week_start || ws) === monday() ? ` · Semana ${cache.journey.season.week_index} de ${cache.journey.season.total_weeks}` : ''}</p></div>
       ${nav}
@@ -1049,6 +1085,7 @@
     resetForOwner(a.id);
     if ((e.detail?.weekStart || a.week?.week_start) === monday()) cache.week = a.week;
     paintAvatar(a);
+    if (lsGet('pending_ext')) retryPendingExtended({ silent: true });
     const v = st()?.activeView || 'today';
     if (v === 'week') renderWeek(); else if (v === 'today') renderToday();
   });
@@ -1059,7 +1096,7 @@
   q('#logout')?.addEventListener('click', () => { try { Object.keys(localStorage).filter(k => k.startsWith('rf_mv_')).forEach(k => localStorage.removeItem(k)); } catch {} }, true);
 
   document.addEventListener('click', event => {
-    const t = event.target.closest('[data-mv-go],[data-mv-session],[data-mv-log],[data-mv-guide],[data-mv-guide-resume],[data-mv-guide-pause],[data-mv-guide-next],[data-mv-guide-stop],[data-mv-guide-back],[data-mv-guide-finish],[data-mv-f],[data-mv-step],[data-mv-log-save],[data-mv-close-sheet],[data-mv-face],[data-mv-well],[data-mv-wellness-more],[data-mv-tired],[data-mv-why],[data-mv-period],[data-mv-evo],[data-mv-evo-week],[data-mv-metric],[data-mv-race],[data-mv-marker],[data-mv-wk],[data-mv-lesson],[data-mv-quiz],[data-mv-quiz-retry],[data-mv-msg],[data-mv-rest],[data-mv-legacy-session],[data-mv-activity],[data-mv-share],[data-mv-retry]');
+    const t = event.target.closest('[data-mv-retry-ext],[data-mv-go],[data-mv-session],[data-mv-log],[data-mv-guide],[data-mv-guide-resume],[data-mv-guide-pause],[data-mv-guide-next],[data-mv-guide-stop],[data-mv-guide-back],[data-mv-guide-finish],[data-mv-f],[data-mv-step],[data-mv-log-save],[data-mv-close-sheet],[data-mv-face],[data-mv-well],[data-mv-wellness-more],[data-mv-tired],[data-mv-why],[data-mv-period],[data-mv-evo],[data-mv-evo-week],[data-mv-metric],[data-mv-race],[data-mv-marker],[data-mv-wk],[data-mv-lesson],[data-mv-quiz],[data-mv-quiz-retry],[data-mv-msg],[data-mv-rest],[data-mv-legacy-session],[data-mv-activity],[data-mv-share],[data-mv-retry]');
     if (!t) return;
     const d = t.dataset;
     if (d.mvGo) { const open = [...document.querySelectorAll('.mv-sheet-back:not(.mv-hide)')]; open.forEach(o => closeSheet(o, false)); go(d.mvGo); return; }
@@ -1072,6 +1109,7 @@
     if ('mvGuideStop' in d) return guideAction('stop');
     if ('mvGuideBack' in d) return guideAction('back');
     if (d.mvGuideFinish) return finishGuide(d.mvGuideFinish === 'close' ? 'discard-silent' : d.mvGuideFinish);
+    if (t.hasAttribute('data-mv-retry-ext')) { retryPendingExtended().then(r => { if (r) { const o = q('#mvLogSheet:not(.mv-hide)'); if (o) closeSheet(o); } }); return; }
     if (d.mvF) return logField(d.mvF, d.v);
     if (d.mvStep) { const input = q('#mvLogMin'); const v = Math.max(0, Math.min(600, (Number(input.value) || 0) + Number(d.mvStep))); input.value = v; return; }
     if ('mvLogSave' in d) return saveLog();

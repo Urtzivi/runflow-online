@@ -6256,20 +6256,29 @@ async function api(req, res, url) {
     const activity = externalActivityId ? await activityRowByExternalId(session.athlete_id, externalActivityId) : null;
     if (externalActivityId && !activity) throw Object.assign(new Error('La actividad no pertenece a este deportista.'), { status: 404 });
     const workoutId = sanitiseText(body.workout_id, 80) || activity?.workout_id || null;
-    const storedComment = externalActivityId && !workoutId
-      ? `${ACTIVITY_FEEDBACK_PREFIX}${JSON.stringify({ activity_id: externalActivityId, comment: sanitiseText(body.comment, 1600) })}`
-      : sanitiseText(body.comment, 2000);
-    const log = {
-      id: crypto.randomUUID(), athlete_id: session.athlete_id, workout_id: workoutId,
-      status: ['completed', 'partial', 'skipped'].includes(body.status) ? body.status : 'completed',
-      actual_duration_min: numberOrNull(body.actual_duration_min, 0, 1000), rpe: numberOrNull(body.rpe, 1, 10), pain: numberOrNull(body.pain, 0, 10),
-      feeling: ['muy_bien', 'bien', 'normal', 'mal'].includes(body.feeling) ? body.feeling : null, pain_area: sanitiseText(body.pain_area, 180) || null,
-      comment: storedComment, created_at: new Date().toISOString(),
-    };
     // Editar o repetir la valoración de una sesión actualiza su registro (antes, sin actividad, se creaba otro).
     const existing = externalActivityId
       ? await feedbackForActivity(session.athlete_id, { ...activity, workout_id: workoutId })
       : workoutId ? await feedbackForActivity(session.athlete_id, { workout_id: workoutId, intervals_activity_id: null }) : null;
+    // Un campo que no viene en la petición conserva su valor anterior; null explícito lo borra (revisión PR 203).
+    const has = key => Object.prototype.hasOwnProperty.call(body, key);
+    const pick = key => (has(key) || !existing ? body[key] : existing[key]);
+    const commentText = pick('comment');
+    const storedComment = externalActivityId && !workoutId
+      ? `${ACTIVITY_FEEDBACK_PREFIX}${JSON.stringify({ activity_id: externalActivityId, comment: sanitiseText(commentText, 1600) })}`
+      : sanitiseText(commentText, 2000);
+    const statusIn = pick('status');
+    const log = {
+      id: crypto.randomUUID(), athlete_id: session.athlete_id, workout_id: workoutId,
+      status: ['completed', 'partial', 'skipped'].includes(statusIn) ? statusIn : 'completed',
+      actual_duration_min: numberOrNull(pick('actual_duration_min'), 0, 1000), rpe: numberOrNull(pick('rpe'), 1, 10), pain: numberOrNull(pick('pain'), 0, 10),
+      feeling: ['muy_bien', 'bien', 'normal', 'mal'].includes(pick('feeling')) ? pick('feeling') : null, pain_area: sanitiseText(pick('pain_area'), 180) || null,
+      comment: storedComment, created_at: new Date().toISOString(),
+    };
+    // La actividad del reloj elegida queda vinculada de verdad a la sesión (se mantiene al recargar).
+    if (externalActivityId && workoutId && String(activity.workout_id || '') !== String(workoutId)) {
+      await linkActivityToWorkout(session.athlete_id, externalActivityId, workoutId);
+    }
     if (existing) {
       log.id = existing.id;
       log.created_at = existing.created_at || log.created_at;
@@ -6282,6 +6291,14 @@ async function api(req, res, url) {
     else await prodRows('manual_session_logs', '', { method: 'POST', body: log });
     if (!DEMO_MODE) dailyPerformanceSnapshot(session.athlete_id, localDateInTimeZone()).catch(() => {});
     return sendJson(res, existing ? 200 : 201, { log: publicFeedbackLog(log) });
+  }
+
+  // Coach: reflexión ampliada de las sesiones de un atleta (piernas, fuerza, plan seguido, repeticiones), sin nota privada.
+  const coachReflectionMatch = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/session-reflections$/);
+  if (coachReflectionMatch && method === 'GET') {
+    const athleteId = decodeURIComponent(coachReflectionMatch[1]);
+    await ensureCoachAccess(session, athleteId);
+    return sendJson(res, 200, { reflections: await athleteExperienceApi().coachReflections(athleteId, url.searchParams.get('workout_ids')) });
   }
 
   if (pathname.startsWith('/api/athlete/')) {
@@ -6298,11 +6315,34 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
 };
 
+// Piloto del diseño móvil del atleta (revisión PR 203): solo lo ven las cuentas de RUNFLOW_UI_MOVIL_PILOT (ids de usuario,
+// ids de atleta o correos, separados por comas). RUNFLOW_UI_MOVIL=off lo apaga para todos al instante (sin desplegar
+// código, solo reiniciar). En modo demostración, sin lista, lo ven todos. El resto de atletas sigue con el diseño actual.
+function movilPilotFor(session) {
+  if (String(process.env.RUNFLOW_UI_MOVIL || '').toLowerCase() === 'off') return false;
+  const list = String(process.env.RUNFLOW_UI_MOVIL_PILOT || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  if (!list.length) return DEMO_MODE;
+  if (!session) return false;
+  const mine = [session.user?.id, session.user?.email, session.athlete_id].filter(Boolean).map(x => String(x).toLowerCase());
+  return mine.some(x => list.includes(x));
+}
+async function serveAthleteHtml(req, res) {
+  let pilot = false;
+  try { pilot = movilPilotFor(await requireSession(req, res)); } catch { pilot = false; }
+  fs.readFile(path.join(PUBLIC_DIR, 'athlete.html'), 'utf8', (error, html) => {
+    if (error) return sendText(res, 404, 'Archivo no encontrado.');
+    const out = pilot ? html.replace('<html lang="es"', '<html lang="es" data-runflow-ui-movil="1"') : html;
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', ...securityHeaders() });
+    res.end(out);
+  });
+}
+
 function serveStatic(req, res, url) {
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === '/') pathname = '/index.html';
   if (pathname === '/coach') pathname = '/coach.html';
   if (pathname === '/athlete') pathname = '/athlete.html';
+  if (pathname === '/athlete.html') return serveAthleteHtml(req, res);
   if (pathname === '/football') pathname = '/football.html';
   if (pathname === '/login') pathname = '/login.html';
   if (pathname === '/activate') pathname = '/activate.html';

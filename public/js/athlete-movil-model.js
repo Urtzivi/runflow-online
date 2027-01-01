@@ -79,46 +79,110 @@
     adapted: 'Adaptada', interrupted: 'Interrumpida', completed: 'Completada', partial: 'Parcial', skipped: 'No realizada',
     changed: 'Cambiada', unconfirmed: 'Por confirmar',
   };
-  function sessionStatus(w, { today, reflection = null } = {}) {
-    if (!w) return 'rest_planned';
+  // Tres cosas distintas (revisión del PR 203): la INSTRUCCIÓN del entrenador (¿hizo lo que tocaba, incluida una
+  // alternativa autorizada o parar ante una alarma?), la REALIZACIÓN (completa, parcial, nada) y la DOSIS (% del bloque
+  // o de los minutos, solo con datos). Una sesión futura nunca está hecha, aunque el entrenador la haya adaptado.
+  const altKey = a => String((a && (a.variant || a.key || a.id)) || a || '').toUpperCase();
+  const isAuthorized = (w, variant) => sessionFacts(w).alternatives.some(a => altKey(a) === variant);
+  function plannedMinutes(w) {
+    const p = num(w && w.planned_duration_min);
+    if (p && p > 0) return p;
+    try { const d = Seq.displayMinutes(w); return d && d.minutes > 0 ? d.minutes : null; } catch { return null; }
+  }
+  function doneMinutes(w) {
+    const logMin = num(w && w.manual_log && w.manual_log.actual_duration_min);
+    if (logMin !== null && logMin >= 0) return logMin;
+    const acts = Array.isArray(w && w.activities) ? w.activities : [];
+    const sec = acts.reduce((s, a) => s + (num(a.duration_sec) || 0), 0);
+    return sec > 0 ? Math.round(sec / 60) : null;
+  }
+  function knownDose(w, reflection) {
+    const pr = num(reflection && reflection.planned_reps), dr = num(reflection && reflection.done_reps);
+    if (pr && pr > 0 && dr !== null && dr >= 0) return { pct: Math.round(Math.min(1, dr / pr) * 100), basis: 'reps' };
+    const rp = num(reflection && reflection.dose_pct);
+    if (rp !== null && rp >= 0 && rp <= 100) return { pct: Math.round(rp), basis: 'reps' };
+    const pm = plannedMinutes(w), dm = doneMinutes(w);
+    if (pm && dm !== null) return { pct: Math.round(Math.min(1, dm / pm) * 100), basis: 'minutes' };
+    return { pct: null, basis: null };
+  }
+  function sessionOutcome(w, { today, reflection = null } = {}) {
+    const out = { status: 'rest_planned', instruction_followed: null, performed: null, dose_pct: null, dose_basis: null, planned_adapted: false, optional: false };
+    if (!w || isRestWorkout(w)) return out;
     const day = iso(w.workout_date);
     const facts = sessionFacts(w);
+    out.optional = facts.optional; out.planned_adapted = facts.participation === 'adapted';
     const ex = w.execution_status || 'planned';
     const log = w.manual_log || null;
-    if (isRestWorkout(w)) return 'rest_planned';
-    if (reflection && reflection.plan_variant === 'stop') return 'interrupted';
-    if (ex === 'completed') return reflection && ['B', 'C'].includes(reflection.plan_variant) ? 'adapted' : 'completed';
-    if (ex === 'partial') return reflection && ['B', 'C'].includes(reflection.plan_variant) ? 'adapted' : 'partial';
-    if (ex === 'changed') return 'changed';
-    if (ex === 'skipped') return facts.optional ? 'optional_skipped' : 'skipped';
-    if (log && log.status) return log.status === 'skipped' && facts.optional ? 'optional_skipped' : log.status;
-    if (facts.participation === 'adapted' && day >= today) return 'adapted';
-    if (day > today) return facts.optional ? 'optional' : 'pending';
-    if (day === today) return facts.optional ? 'optional' : 'today';
+    const variant = reflection && ['A', 'B', 'C', 'stop'].includes(reflection.plan_variant) ? reflection.plan_variant : null;
+    let done = ex !== 'planned' ? ex : (log && log.status) || null; // completed | partial | skipped | changed
+    if (done === 'planned') done = null;
+    const dose = () => { const d = knownDose(w, reflection); out.dose_pct = d.pct; out.dose_basis = d.basis; };
+    if (variant === 'stop' && done !== 'skipped') {
+      // Parar ante una señal de alarma es la instrucción del anexo B: no penaliza el seguimiento.
+      out.status = 'interrupted'; out.instruction_followed = true; dose();
+      out.performed = out.dose_pct === 0 ? 'none' : 'partial';
+      return out;
+    }
+    if (done === 'completed' || done === 'partial') {
+      dose();
+      if (variant === 'B' || variant === 'C') {
+        out.status = 'adapted';
+        out.instruction_followed = isAuthorized(w, variant) ? true : null;
+        out.performed = out.dose_pct !== null && out.dose_pct < 100 ? 'partial' : (done === 'completed' ? 'full' : 'partial');
+        return out;
+      }
+      if (done === 'completed') {
+        out.status = 'completed'; out.performed = 'full';
+        out.instruction_followed = variant === 'A' || !variant ? true : null;
+        if (out.dose_basis === 'minutes') { out.dose_pct = null; out.dose_basis = null; } // completa: no se recalcula por minutos
+        return out;
+      }
+      out.status = 'partial'; out.performed = 'partial';
+      return out;
+    }
+    if (done === 'changed') { out.status = 'changed'; return out; }
+    if (done === 'skipped') { out.status = facts.optional ? 'optional_skipped' : 'skipped'; out.performed = 'none'; return out; }
+    if (day > today) { out.status = facts.optional ? 'optional' : 'pending'; return out; }
+    if (day === today) { out.status = facts.optional ? 'optional' : 'today'; return out; }
     // Día pasado sin actividad ni valoración: una opcional no cuenta; lo demás queda sin confirmar (no «fallada»).
-    return facts.optional ? 'optional_skipped' : 'unconfirmed';
+    out.status = facts.optional ? 'optional_skipped' : 'unconfirmed';
+    return out;
   }
+  function sessionStatus(w, opts = {}) { return sessionOutcome(w, opts).status; }
+  // Sesiones que sí se hicieron (total o en parte): cuentan para la carga real, no todas como «completadas».
   const DONE = new Set(['completed', 'partial', 'changed', 'adapted', 'interrupted']);
 
   // ---------- Cumplimiento semanal ----------
   function weekCompliance(workouts, { today, reflections = {} } = {}) {
     const list = (workouts || []).filter(w => !isRestWorkout(w));
-    const rows = list.map(w => ({ w, optional: sessionFacts(w).optional, status: sessionStatus(w, { today, reflection: reflections[w.id] || null }) }));
+    const rows = list.map(w => ({ w, ...sessionOutcome(w, { today, reflection: reflections[w.id] || null }) }));
     const mains = rows.filter(r => !r.optional), opts = rows.filter(r => r.optional);
-    const mainDone = mains.filter(r => DONE.has(r.status)).length;
+    const count = st => mains.filter(r => r.status === st).length;
+    const completed = count('completed'), partial = count('partial'), adapted = count('adapted'), interrupted = count('interrupted');
+    const changed = count('changed'), skipped = count('skipped');
     const optDone = opts.filter(r => DONE.has(r.status)).length;
     const unconfirmed = rows.filter(r => r.status === 'unconfirmed').length;
     const upcoming = mains.filter(r => ['pending', 'today'].includes(r.status)).length;
-    const pct = mains.length ? Math.round((mainDone / mains.length) * 100) : null; // solo opcionales: sin porcentaje
+    const followed = mains.filter(r => r.instruction_followed === true).length;
+    const pct = mains.length ? Math.round((completed / mains.length) * 100) : null; // solo opcionales: sin porcentaje
+    const doses = st => mains.filter(r => r.status === st && r.dose_pct !== null).map(r => `${r.dose_pct} %`);
+    const withDose = (n, st, word, unit) => { const d = doses(st); return d.length && d.length === n ? ` (${d.join(', ')} ${unit})` : ''; };
     let text;
     if (!rows.length) text = 'No hay sesiones publicadas esta semana.';
     else if (!mains.length) text = optDone ? `Has hecho ${optDone} de ${opts.length} ${opts.length === 1 ? 'sesión opcional' : 'sesiones opcionales'}.` : `Esta semana solo tienes ${opts.length === 1 ? 'una sesión opcional' : `${opts.length} sesiones opcionales`}.`;
     else {
-      text = `Has completado ${mainDone} de ${mains.length} ${mains.length === 1 ? 'sesión prevista' : 'sesiones previstas'}.`;
+      text = `Has completado ${completed} de ${mains.length} ${mains.length === 1 ? 'sesión prevista' : 'sesiones previstas'}.`;
+      if (adapted) text += ` ${adapted === 1 ? 'Una' : adapted} con plan alternativo autorizado: instrucción cumplida${withDose(adapted, 'adapted', '', 'del bloque')}.`;
+      if (partial) text += ` ${partial} parcial${partial === 1 ? '' : 'es'}${withDose(partial, 'partial', '', 'de la dosis')}.`;
+      if (interrupted) text += ` ${interrupted} interrumpida${interrupted === 1 ? '' : 's'} por una señal de alarma: parar era lo indicado.`;
+      if (changed) text += ` ${changed} cambiada${changed === 1 ? '' : 's'} por otra actividad.`;
       if (opts.length) text += ` Tenías también ${opts.length} ${opts.length === 1 ? 'opcional' : 'opcionales'}${optDone ? ` e hiciste ${optDone}` : ''}.`;
     }
     if (unconfirmed) text += ` ${unconfirmed === 1 ? 'Una sesión queda' : `${unconfirmed} sesiones quedan`} por confirmar.`;
-    return { main_total: mains.length, main_done: mainDone, optional_total: opts.length, optional_done: optDone, unconfirmed, upcoming, pct, text };
+    return {
+      main_total: mains.length, main_done: completed, completed, partial, adapted, interrupted, changed, skipped,
+      instruction_followed: followed, optional_total: opts.length, optional_done: optDone, unconfirmed, upcoming, pct, text,
+    };
   }
 
   // ---------- Instrucción frente a dosis (anexo B) ----------
@@ -130,10 +194,45 @@
     let followed = null;
     if (variant === 'A') followed = dose === null ? null : dose >= 100;
     else if (variant === 'stop') followed = true; // interrumpir ante una señal de alarma es la instrucción del anexo B
-    else if (variant) followed = (authorized || []).some(a => String(a.key || a.id || a).toUpperCase() === variant) ? true : null;
+    else if (variant) followed = (authorized || []).some(a => altKey(a) === variant) ? true : null;
     return { plan_variant: variant, instruction_followed: followed, dose_pct: dose, recover_missing: false };
   }
 
+
+  // ---------- Valoración: qué se envía al guardar (revisión PR 203) ----------
+  // Solo lo que el atleta cambia respecto a lo que se abrió; el servidor conserva lo que no llega. Así una lectura
+  // fallida (borrador vacío) nunca borra datos guardados. null explícito = borrar; 0 solo si el atleta dice «sin dolor».
+  const EXT_KEYS = { legs: 'legs_load', focus: 'strength_focus', variant: 'plan_variant', plannedReps: 'planned_reps', doneReps: 'done_reps', privateNote: 'private_note' };
+  function draftSnapshot(d) {
+    return JSON.parse(JSON.stringify({ status: d.status ?? null, minutes: d.minutes ?? null, rpe: d.rpe ?? null, feeling: d.feeling ?? null, painAsked: d.painAsked ?? null, pain: d.pain ?? null, painArea: d.painArea || '', comment: d.comment || '', legs: d.legs ?? null, focus: d.focus || [], variant: d.variant ?? null, plannedReps: d.plannedReps ?? null, doneReps: d.doneReps ?? null, privateNote: d.privateNote || '' }));
+  }
+  const changedVal = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+  function buildLogPayload(d, { activityId = null } = {}) {
+    const init = d.initial || draftSnapshot({});
+    const skipped = d.status === 'skipped';
+    const painOf = x => (x.painAsked === 'no' ? 0 : x.painAsked === 'yes' ? (num(x.pain) ?? null) : null);
+    const pain = skipped ? null : painOf(d), initPain = painOf(init);
+    // Siempre: resultado, minutos y esfuerzo (la hoja los exige). El resto, solo si ha cambiado.
+    const core = { workout_id: d.workoutId || null, activity_id: activityId, status: d.status, actual_duration_min: skipped ? null : d.minutes, rpe: skipped ? null : d.rpe };
+    const feeling = skipped ? null : (d.feeling ?? null);
+    if (skipped || changedVal(feeling, init.feeling)) core.feeling = feeling;
+    if (skipped || changedVal(pain, initPain)) core.pain = pain;
+    const area = pain === 0 || skipped ? '' : (d.painArea || '');
+    const initArea = initPain === 0 ? '' : (init.painArea || '');
+    if (skipped || 'pain' in core || changedVal(area, initArea)) core.pain_area = area;
+    if (changedVal(d.comment || '', init.comment || '')) core.comment = d.comment || '';
+    const extended = {};
+    for (const [k, key] of Object.entries(EXT_KEYS)) {
+      const cur = k === 'privateNote' ? (d[k] || '') : k === 'focus' ? (d[k] || []) : (d[k] ?? null);
+      const was = k === 'privateNote' ? (init[k] || '') : k === 'focus' ? (init[k] || []) : (init[k] ?? null);
+      if (changedVal(cur, was)) extended[key] = k === 'focus' ? (cur.length ? cur : null) : k === 'privateNote' ? (cur || null) : cur;
+    }
+    if ('plan_variant' in extended || 'done_reps' in extended || 'planned_reps' in extended) {
+      extended.instruction_followed = doseSummary({ plan_variant: d.variant, planned: d.plannedReps, done: d.doneReps, authorized: (d.facts && d.facts.alternatives) || [] }).instruction_followed;
+    }
+    return { core, extended };
+  }
+  // Destino de cada dato: el comentario va al entrenador; la nota privada, nunca.
   // ---------- Guía en el teléfono ----------
   // Pasos de la secuencia común; los tramos por distancia no tienen segundos (avance manual, nunca se estiman).
   function guideSteps(workout) {
@@ -283,7 +382,7 @@
   // ---------- Destinos de cada campo de la valoración ----------
   const FIELD_DESTINATION = {
     status: 'coach', actual_duration_min: 'coach', rpe: 'coach', feeling: 'coach', pain: 'coach', pain_area: 'coach',
-    comment: 'coach', legs_load: 'coach', strength_focus: 'coach', plan_variant: 'coach', done_reps: 'coach', private_note: 'athlete_only',
+    comment: 'coach', legs_load: 'coach', strength_focus: 'coach', plan_variant: 'coach', planned_reps: 'coach', done_reps: 'coach', instruction_followed: 'coach', private_note: 'athlete_only',
   };
 
   // Lectura de la respuesta tras guardar (frases cortas, sin culpa). Usa solo lo que el atleta ha confirmado.
@@ -303,7 +402,7 @@
 
   return {
     FACES, faceById, faceToContract, contractToFace, WELLNESS_QUESTIONS, scale5,
-    sessionFacts, isRestWorkout, isStrengthWorkout, STATUS_LABEL, sessionStatus, weekCompliance,
+    sessionFacts, isRestWorkout, isStrengthWorkout, STATUS_LABEL, sessionStatus, sessionOutcome, weekCompliance, draftSnapshot, buildLogPayload,
     doseSummary, guideSteps, guideStart, guideTick, guideView, guidePause, guideResume, guideNextManual, guideMinutes,
     windowChange, weeklyChange, raceRows, lessonAnswer, lessonsForSession, FIELD_DESTINATION, feedbackReading, addDays,
   };

@@ -177,3 +177,7 @@ details.mv-details[open]{padding-bottom:14px}
 #mvSignal [data-rfx="habits"]{margin-top:10px}
 #mvSignal .nc-dark{border-radius:16px}
 body.mv-on #ncDesignSwitch{display:none}
+body.mv-on .mv-heat{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin:10px 0 6px}
+body.mv-on .mv-heatcol{display:grid;gap:4px}
+body.mv-on .mv-heatcol i{height:16px;border-radius:4px;background:#E3E6DE}
+body.mv-on .mv-heatcol i.on{background:#6FB04E}body.mv-on .mv-heatcol i.big{background:#2F6B1F}body.mv-on .mv-heatcol i.future{background:#F6F7F3}

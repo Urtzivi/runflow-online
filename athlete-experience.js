@@ -2,6 +2,7 @@
 // RunFlow Athlete · experiencia móvil (enero 2027). Rutas del atleta autenticado, solo para sus propios datos:
 //   GET  /api/athlete/journey                 objetivo, temporada, fases (mesociclos) y semana actual (solo lectura)
 //   GET  /api/athlete/session-reflection      ?workout_id= | ?activity_id=   reflexión ampliada de una sesión
+//                                             ?workout_ids=a,b,c                   varias (cumplimiento semanal)
 //   POST /api/athlete/session-reflection      piernas, foco de fuerza, plan seguido, dosis y nota privada
 //   GET  /api/athlete/wellness                ?date=   bienestar de la mañana (anexo A, 1 favorable · 5 desfavorable)
 //   POST /api/athlete/wellness
@@ -35,31 +36,54 @@ function createAthleteExperience(ctx) {
     if (!workoutId && !activityId) throw Object.assign(new Error('Falta la sesión o la actividad.'), { status: 400 });
     return { workout_id: workoutId, activity_id: workoutId ? null : activityId, ref_key: workoutId ? `w:${workoutId}` : `a:${activityId}` };
   }
-  function cleanReflection(body, athleteId, key) {
-    const variant = ['A', 'B', 'C', 'stop'].includes(body.plan_variant) ? body.plan_variant : null;
-    const planned = scale(body.planned_reps, 1, 200);
-    const done = scale(body.done_reps, 0, 200);
-    const dose = planned && done !== null ? Math.round(Math.min(1, done / planned) * 100) : null;
-    const focus = Array.isArray(body.strength_focus) ? [...new Set(body.strength_focus.filter(x => STRENGTH_FOCUS.includes(x)))] : null;
-    return {
-      athlete_id: athleteId, ...key,
-      legs_load: scale(body.legs_load, 1, 5), // 1 exigencia mínima · 5 máxima (después de entrenar)
-      strength_focus: focus && focus.length ? focus : null,
-      plan_variant: variant,
-      instruction_followed: typeof body.instruction_followed === 'boolean' ? body.instruction_followed : null,
-      planned_reps: planned, done_reps: done, dose_pct: dose,
-      private_note: text(body.private_note, 2000),
-      updated_at: new Date().toISOString(),
-    };
+  // Campos de la reflexión. Regla de edición (revisión PR 203): un campo que no viene en la petición conserva su valor
+  // guardado; null explícito lo borra; «sin respuesta» nunca se convierte en 0.
+  const REFLECTION_FIELDS = ['legs_load', 'strength_focus', 'plan_variant', 'instruction_followed', 'planned_reps', 'done_reps', 'private_note'];
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
+  function cleanField(k, v) {
+    if (k === 'legs_load') return scale(v, 1, 5); // 1 exigencia mínima · 5 máxima (después de entrenar)
+    if (k === 'strength_focus') { const f = Array.isArray(v) ? [...new Set(v.filter(x => STRENGTH_FOCUS.includes(x)))] : null; return f && f.length ? f : null; }
+    if (k === 'plan_variant') return ['A', 'B', 'C', 'stop'].includes(v) ? v : null;
+    if (k === 'instruction_followed') return typeof v === 'boolean' ? v : null;
+    if (k === 'planned_reps') return scale(v, 1, 200);
+    if (k === 'done_reps') return scale(v, 0, 200);
+    if (k === 'private_note') return text(v, 2000);
+    return null;
+  }
+  function cleanReflection(body, athleteId, key, existing = null) {
+    const row = { athlete_id: athleteId, ...key };
+    for (const k of REFLECTION_FIELDS) row[k] = has(body, k) || !existing ? cleanField(k, body[k]) : (existing[k] ?? null);
+    row.dose_pct = row.planned_reps && row.done_reps !== null ? Math.round(Math.min(1, row.done_reps / row.planned_reps) * 100) : null;
+    row.updated_at = new Date().toISOString();
+    return row;
   }
   async function getReflection(athleteId, query) {
     const key = reflectionKey(query);
     if (DEMO_MODE) return demoList('session_reflections').find(r => r.athlete_id === athleteId && r.ref_key === key.ref_key) || null;
     return guarded(async () => (await prodRows('athlete_session_reflections', `athlete_id=eq.${encodeURIComponent(athleteId)}&ref_key=eq.${encodeURIComponent(key.ref_key)}&select=*&limit=1`))[0] || null);
   }
+  // Varias sesiones a la vez (cumplimiento semanal): { workout_id: reflexión }.
+  async function listReflections(athleteId, idsText) {
+    const ids = [...new Set(String(idsText || '').split(',').map(x => text(x, 80)).filter(Boolean))].slice(0, 40);
+    if (!ids.length) return {};
+    const keys = ids.map(id => `w:${id}`);
+    const rows = DEMO_MODE
+      ? demoList('session_reflections').filter(r => r.athlete_id === athleteId && keys.includes(r.ref_key))
+      : await guarded(() => prodRows('athlete_session_reflections', `athlete_id=eq.${encodeURIComponent(athleteId)}&ref_key=in.(${keys.map(k => `"${k.replace(/"/g, '')}"`).map(encodeURIComponent).join(',')})&select=*`));
+    return Object.fromEntries(rows.map(r => [r.workout_id, r]));
+  }
+  // Lo que ve el entrenador: todo menos la nota privada (que solo vuelve al propio atleta por su ruta).
+  const FOR_COACH = ['workout_id', 'activity_id', 'legs_load', 'strength_focus', 'plan_variant', 'instruction_followed', 'planned_reps', 'done_reps', 'dose_pct', 'updated_at'];
+  const coachView = row => (row ? Object.fromEntries(FOR_COACH.map(k => [k, row[k] ?? null])) : null);
+  async function coachReflections(athleteId, idsText) {
+    const map = await listReflections(athleteId, idsText);
+    return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, coachView(v)]));
+  }
   async function saveReflection(athleteId, body) {
     const key = reflectionKey(body);
-    const row = cleanReflection(body, athleteId, key);
+    if (!REFLECTION_FIELDS.some(k => has(body, k))) throw Object.assign(new Error('No hay nada que guardar.'), { status: 400 });
+    const existing = await getReflection(athleteId, key);
+    const row = cleanReflection(body, athleteId, key, existing);
     if (DEMO_MODE) {
       const list = demoList('session_reflections');
       const i = list.findIndex(r => r.athlete_id === athleteId && r.ref_key === key.ref_key);
@@ -183,6 +207,7 @@ function createAthleteExperience(ctx) {
     if (!id) throw Object.assign(new Error('Tu usuario todavía no está vinculado a una ficha de deportista.'), { status: 409 });
     const q = Object.fromEntries(url.searchParams.entries());
     if (pathname === '/api/athlete/journey' && method === 'GET') return { status: 200, body: await journey(id) };
+    if (pathname === '/api/athlete/session-reflection' && method === 'GET' && q.workout_ids !== undefined) return { status: 200, body: { reflections: await listReflections(id, q.workout_ids) } };
     if (pathname === '/api/athlete/session-reflection' && method === 'GET') return { status: 200, body: { reflection: await getReflection(id, q) } };
     if (pathname === '/api/athlete/session-reflection' && method === 'POST') return { status: 200, body: { reflection: await saveReflection(id, await readJson(req)) } };
     if (pathname === '/api/athlete/wellness' && method === 'GET') return { status: 200, body: { wellness: await getWellness(id, q.date) } };
@@ -192,7 +217,7 @@ function createAthleteExperience(ctx) {
     throw Object.assign(new Error('Método no permitido.'), { status: 405 });
   }
 
-  return { handle, decorateWorkouts, journey, saveReflection, getReflection, saveWellness, getWellness, saveLesson, getLessons, pendingMigration, STRENGTH_FOCUS };
+  return { handle, decorateWorkouts, journey, saveReflection, getReflection, listReflections, coachReflections, coachView, saveWellness, getWellness, saveLesson, getLessons, pendingMigration, STRENGTH_FOCUS };
 }
 
 module.exports = { createAthleteExperience, pendingMigration, STRENGTH_FOCUS };
