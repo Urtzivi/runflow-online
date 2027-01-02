@@ -38,7 +38,7 @@ const prev = (key, back) => A(key).microcycles.find(m => m.week_start === R.addD
 // Qué se prepara para cada perfil (el entrenador lo revisa y lo publica).
 const PLAN = {
   demo: () => [['session', { workout_id: prev('demo', 1).workouts[4].id }], ['week', { week_start: prev('demo', 1).week_start }], ['month', { month: '2026-12', discipline: 'run' }], ['block', { block_id: 'meso-demo-1' }], ['season', { season_id: 'season-demo-2026' }]],
-  experimentado: () => [['session', { workout_id: prev('experimentado', 2).workouts[1].id }], ['week', { week_start: prev('experimentado', 2).week_start }], ['month', { month: '2026-12', discipline: 'run' }], ['block', { block_id: 'meso-marta-1' }]],
+  experimentado: () => [['session', { workout_id: prev('experimentado', 2).workouts[1].id }], ['week', { week_start: prev('experimentado', 2).week_start }], ['month', { month: '2026-11', discipline: 'run' }], ['month', { month: '2026-12', discipline: 'run' }], ['block', { block_id: 'meso-marta-1' }]],
   trail: () => [['session', { workout_id: prev('trail', 1).workouts[1].id }], ['week', { week_start: prev('trail', 1).week_start }], ['month', { month: '2026-12', discipline: 'run' }]],
   ciclista: () => [['session', { workout_id: prev('ciclista', 1).workouts[3].id }], ['week', { week_start: prev('ciclista', 1).week_start }], ['month', { month: '2026-12', discipline: 'ride' }]],
   fuerza: () => [['session', { workout_id: prev('fuerza', 1).workouts[0].id }], ['week', { week_start: prev('fuerza', 1).week_start }]],
@@ -73,6 +73,7 @@ async function main() {
       }
     }
     fs.writeFileSync(path.join(OUT, 'ejemplos.json'), JSON.stringify(examples, null, 2));
+    const shown = {}; globalThis.__shown = shown;
 
     // ---------- Navegador ----------
     const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome' });
@@ -102,6 +103,7 @@ async function main() {
           await page.waitForFunction(t => document.querySelector(`[data-rp-type="${t}"]`)?.getAttribute('aria-pressed') === 'true', type);
           const has = PLAN[key]().some(([t]) => t === type);
           const text = await page.$eval('#rpBody', el => el.innerText);
+          if (width === 390 && has) shown[`${key} · ${label}`] = text;
           record(key, width, `${label}: ${has ? 'informe' : 'estado vacío explicado'}`, has ? /\S/.test(text) && !/Todavía no tienes/.test(text) : /Todavía no tienes informes/.test(text));
           for (const s of await page.$$('#rpBody summary')) { await s.click(); await s.click(); }
           const sw = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -119,9 +121,33 @@ async function main() {
           await page.click('[data-rp-type="session"]');
           const s = await page.$eval('#rpBody', el => el.innerText);
           record(key, width, 'sesión: 24 min de trabajo y 2 de 3 en el rango', /24 min/.test(s) && /2 de 3/.test(s));
+          // Revisión PR 204 (caso 1): series mixtas descritas una a una; no se afirma cercanía a LT2.
+          record(key, width, 'sesión: texto presentado describe las series y no afirma cercanía', /La 1\.ª y la 2\.ª serie quedaron dentro de la banda prevista para LT2/.test(s) && !/es compatible con ese objetivo/.test(s), s.match(/Buscábamos[^\n]*/)?.[0] || '');
           await page.click('[data-rp-type="month"]');
           const m = await page.$eval('#rpBody', el => el.innerText);
           record(key, width, 'mes: 7 s/km en LT1 y 4 s/km en LT2', /7 s\/km/.test(m) && /4 s\/km/.test(m));
+          // Historial navegable: 3/6/12 meses y cambio de dato, con los cierres publicados de noviembre y diciembre.
+          await page.waitForSelector('#rpHistory .rp-hist');
+          const h6 = await page.$eval('#rpHistory', el => el.innerText);
+          record(key, width, 'historial: LT2 de noviembre y diciembre, 4 s/km', /4:16\/km/.test(h6) && /4:12\/km/.test(h6) && /4 s\/km más rápido/.test(h6), h6.slice(0, 160));
+          await page.click('[data-rp-months="12"]');
+          await page.waitForFunction(() => document.querySelectorAll('#rpHistory .rp-hist-row').length === 12);
+          record(key, width, 'historial: 12 meses con huecos sin rellenar', (await page.$$eval('#rpHistory .rp-hist-row.gap', els => els.length)) === 10);
+          await page.selectOption('#rpHistSeries', 'LT1');
+          await page.waitForFunction(() => /4:59\/km/.test(document.querySelector('#rpHistory')?.innerText || ''));
+          record(key, width, 'historial: cambiar a LT1', true);
+          await page.selectOption('#rpHistSeries', 'EFFICIENCY_HR');
+          await page.waitForFunction(() => /pulso fijo/.test(document.querySelector('#rpHistory')?.innerText || ''));
+          record(key, width, 'historial: eficiencia separada de las pruebas', /No mide tus umbrales/.test(await page.$eval('#rpHistory', el => el.innerText)));
+          const hsmall = await page.$$eval('#rpHistory button, #rpHistory select', els => els.filter(e => e.getBoundingClientRect().height < 44).length);
+          record(key, width, 'historial: controles de 44 px o más', !hsmall);
+          const hsw = await page.evaluate(() => document.documentElement.scrollWidth);
+          record(key, width, 'historial: sin desplazamiento lateral', hsw <= width, `${hsw}`);
+          await page.selectOption('#rpHistSeries', 'LT2');
+          await page.waitForFunction(() => /4:12\/km/.test(document.querySelector('#rpHistory')?.innerText || ''));
+          await page.$eval('#rpHistory', el => el.scrollIntoView());
+          await page.locator('#rpHistory').screenshot({ path: path.join(OUT, `${key}-${width}-historial.png`) });
+          await page.click('[data-rp-months="6"]');
         }
         if (key === 'trail') {
           await page.click('[data-rp-type="month"]');
@@ -201,6 +227,7 @@ async function main() {
     await browser.close();
   } finally { server.kill(); }
   const fails = results.filter(r => !r.ok);
+  fs.writeFileSync(path.join(OUT, 'textos-presentados.json'), JSON.stringify(globalThis.__shown || {}, null, 2));
   fs.writeFileSync(path.join(OUT, 'resultados.json'), JSON.stringify({ comprobaciones: results, notas: [...notes] }, null, 2));
   for (const n of notes) console.log('NOTA', n);
   console.log(`${results.length - fails.length} de ${results.length} comprobaciones correctas. Capturas y ejemplos en ${OUT}`);

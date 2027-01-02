@@ -269,7 +269,7 @@ test('fallos: lectura caída, migración pendiente y corte de red no borran nada
 
 test('la maqueta del mes: con dos pruebas, 7 y 4 s/km; sin prueba nueva, sin resta y con la eficiencia aparte', () => {
   const lab = (k, v, date, hr) => ({ id: `${k}${date}`, discipline: 'run', indicator: k, unit: 's_km', value: v, hr_ppm: hr, effective_date: date, status: 'accepted', method: 'Lactato', protocol: 'P1', protocol_version: '1' });
-  const eff = [{ date: '2026-11-30', ref_hr: 135, pace_s_km: 314 }, { date: '2026-12-31', ref_hr: 135, pace_s_km: 308 }];
+  const eff = [{ date: '2026-11-30', ref_hr: 135, pace_s_km: 314, runs: ['n1', 'n2'] }, { date: '2026-12-31', ref_hr: 135, pace_s_km: 308, runs: ['n2', 'd1', 'd2'] }];
   const yes = R.buildMonthReport({ athlete: { id: 'x' }, month: '2026-12', observations: [lab('LT1', 306, '2026-11-27', 138), lab('LT2', 256, '2026-11-27', 158), lab('LT1', 299, '2026-12-28', 139), lab('LT2', 252, '2026-12-28', 158)], efficiency: eff });
   const no = R.buildMonthReport({ athlete: { id: 'x' }, month: '2026-12', observations: [lab('LT1', 306, '2026-11-27', 138), lab('LT2', 256, '2026-11-27', 158)], efficiency: eff });
   const ty = R.athleteTexts(R.athleteView(yes)), tn = R.athleteTexts(R.athleteView(no));
@@ -278,6 +278,34 @@ test('la maqueta del mes: con dos pruebas, 7 y 4 s/km; sin prueba nueva, sin res
   // Los textos dicen lo mismo que los cálculos.
   assert.equal(yes.metrics.cards.find(c => c.indicator === 'LT1').comparison.delta, 7);
   assert.equal(no.metrics.efficiency.gain_s_km, 6);
+});
+
+test('historial y permisos: cada atleta ve solo sus cierres publicados; otro entrenador no accede; la reflexión tardía actualiza sin duplicar', async () => {
+  // Marta: mes de diciembre publicado (lactato). Su historial lo muestra; el de Aitor no.
+  const gen = await call('u-coach', 'POST', '/api/coach/reports/generate', { athlete_id: 'a-experimentado', type: 'month', ref: { month: '2026-12', discipline: 'run' } });
+  assert.equal(gen.status, 200, JSON.stringify(gen.data));
+  let id = gen.data.report.id;
+  if (gen.data.report.review_status !== 'approved') id = (await call('u-coach', 'POST', `/api/coach/reports/${id}/approve`)).data.report.id;
+  assert.equal((await call('u-coach', 'POST', `/api/coach/reports/${id}/publish`)).status, 200);
+  const mine = await call('u-experimentado', 'GET', '/api/athlete/reports/history?series=LT2&months=3');
+  assert.equal(mine.status, 200);
+  assert.equal(mine.data.points[mine.data.points.length - 1].label, '4:12/km');
+  const other = await call('u-demo', 'GET', '/api/athlete/reports/history?series=LT2&months=3');
+  assert.ok(other.data.points.every(p => p.state !== 'dato'), 'Aitor no ve los datos de Marta');
+  assert.equal((await call('u-coach', 'GET', '/api/coach/athletes/a-experimentado/report-history?series=LT2&months=12')).status, 200);
+  assert.equal((await call('u-coach2', 'GET', '/api/coach/athletes/a-experimentado/report-history?series=LT2&months=12')).status, 403);
+  assert.equal((await call('u-experimentado', 'GET', '/api/coach/athletes/a-experimentado/report-history')).status, 403, 'un atleta no usa rutas del entrenador');
+  // Reflexión ampliada enviada después de la valoración: el borrador de esa sesión se actualiza, sin otra fila.
+  const w = prevWeek('experimentado', 1).workouts.find(x => /Tres series/.test(x.title)) || prevWeek('experimentado', 1).workouts[0];
+  const s1 = await call('u-coach', 'POST', '/api/coach/reports/generate', { athlete_id: 'a-experimentado', type: 'session', ref: { workout_id: w.id } });
+  const key = s1.data.report.report_key;
+  const before = state().training_reports.filter(r => r.report_key === key);
+  const post = await call('u-experimentado', 'POST', '/api/athlete/session-reflection', { workout_id: w.id, legs_load: 5, private_note: 'NOTA PRIVADA TARDÍA' });
+  assert.equal(post.status, 200, JSON.stringify(post.data));
+  const after = await waitFor(() => { const rows = state().training_reports.filter(r => r.report_key === key); const last = rows[rows.length - 1]; return last && last.report.sources.reflection && last.report.sources.reflection.legs_load === 5 ? rows : null; });
+  assert.ok(after, 'el borrador recoge la reflexión');
+  assert.ok(after.length <= before.length + 1, 'sin duplicar: mismo borrador o una revisión nueva si estaba aprobado');
+  assert.doesNotMatch(JSON.stringify(after), /NOTA PRIVADA TARDÍA/);
 });
 
 test('desactivar la entrega: la app sigue funcionando y se conservan informes, referencias y revisiones', async () => {

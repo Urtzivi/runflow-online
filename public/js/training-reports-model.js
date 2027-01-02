@@ -21,7 +21,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Movil) {
   'use strict';
 
-  const ALGORITHM_VERSION = 'informes-1.0.0';
+  const ALGORITHM_VERSION = 'informes-1.1.0';
   const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
   const iso = v => String(v || '').slice(0, 10);
   const addDays = (day, n) => { const d = new Date(`${iso(day)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -141,7 +141,11 @@
     if (!ind) return { ok: false, reason: 'indicador_desconocido' };
     if (ind.kind === 'config') return { ok: false, reason: 'configuracion_no_es_medicion' };
     if (prev.unit !== curr.unit) return { ok: false, reason: 'unidad_distinta' };
+    if ((prev.quality || 'valida') === 'no_valida' || (curr.quality || 'valida') === 'no_valida') return { ok: false, reason: 'medicion_no_valida' };
     if (ind.kind === 'measured') {
+      // Restar exige evidencia de que se usó el mismo método y protocolo: si falta en una de las dos, no se resta.
+      if (!norm(prev.method).trim() || !norm(curr.method).trim()) return { ok: false, reason: 'metodo_desconocido' };
+      if (!norm(prev.protocol).trim() || !norm(curr.protocol).trim()) return { ok: false, reason: 'protocolo_desconocido' };
       if (norm(prev.method) !== norm(curr.method)) return { ok: false, reason: 'metodo_distinto' };
       if (norm(prev.protocol) !== norm(curr.protocol)) return { ok: false, reason: 'protocolo_distinto' };
       if (majorOf(prev.protocol_version) !== majorOf(curr.protocol_version)) return { ok: false, reason: 'version_incompatible' };
@@ -161,6 +165,9 @@
     unidad_distinta: 'Las unidades no coinciden.',
     metodo_distinto: 'Se midieron con métodos distintos: la serie empieza de nuevo.',
     protocolo_distinto: 'Se midieron con protocolos distintos: no se muestra una resta.',
+    protocolo_desconocido: 'No consta el protocolo de una o de las dos pruebas: no sabemos si son comparables y se muestran por separado.',
+    metodo_desconocido: 'No consta el método de una o de las dos pruebas: se muestran por separado.',
+    medicion_no_valida: 'Una de las mediciones está marcada como no válida.',
     version_incompatible: 'La versión del protocolo cambió: la serie empieza de nuevo.',
     algoritmo_distinto: 'El cálculo cambió de versión: no se comparan.',
     pulso_de_referencia_distinto: 'Son ritmos a pulsos distintos: no es el mismo esfuerzo.',
@@ -283,13 +290,50 @@
     if (/tecnica|progresiv|strides|rectas/.test(t)) return 'tecnica';
     return 'otro';
   }
-  const INTENT_TEXT = { umbral: 'trabajar cerca de tu segundo umbral', vo2: 'trabajar a alta intensidad', aerobico: 'sumar trabajo aeróbico suave', cuestas: 'trabajar la fuerza en subida', fuerza: 'trabajar la fuerza', tecnica: 'trabajar técnica y soltura', otro: 'lo que indica tu entrenador en la sesión' };
+  // Indicador concreto al que apunta la sesión. Primero los datos estructurados (threshold_link del plan); después
+  // el texto solo si nombra un indicador sin ambigüedad. «Umbral» a secas no se convierte en LT2.
+  const THRESHOLD_KEYS = ['LT1', 'LT2', 'VT1', 'VT2'];
+  function thresholdTarget(plan) {
+    if (!plan) return { indicator: null, source: null, ambiguous: false };
+    const metas = Array.isArray(plan.blocks) ? plan.blocks.filter(b => b && b.type === 'runflow_meta' && b.threshold_link) : [];
+    const structured = [plan.threshold_link, ...metas.map(b => b.threshold_link)].map(x => String(x || '').toUpperCase()).filter(x => THRESHOLD_KEYS.includes(x));
+    const uniq = [...new Set(structured)];
+    if (uniq.length === 1) return { indicator: uniq[0], source: 'plan', ambiguous: false };
+    if (uniq.length > 1) return { indicator: null, source: 'plan', ambiguous: true, candidates: uniq };
+    const t = norm([plan.title, plan.session_objective, plan.purpose, plan.objective, plan.adaptation_target].filter(Boolean).join(' '));
+    const found = [];
+    if (/\blt1\b|primer umbral de lactato/.test(t)) found.push('LT1');
+    if (/\blt2\b|segundo umbral de lactato/.test(t)) found.push('LT2');
+    if (/\bvt1\b|primer umbral ventilatorio/.test(t)) found.push('VT1');
+    if (/\bvt2\b|segundo umbral ventilatorio/.test(t)) found.push('VT2');
+    if (!found.length && /primer umbral/.test(t)) return { indicator: null, source: 'texto', ambiguous: true, candidates: ['LT1', 'VT1'] };
+    if (!found.length && /segundo umbral/.test(t)) return { indicator: null, source: 'texto', ambiguous: true, candidates: ['LT2', 'VT2'] };
+    if (found.length === 1) return { indicator: found[0], source: 'texto', ambiguous: false };
+    if (found.length > 1) return { indicator: null, source: 'texto', ambiguous: true, candidates: found };
+    return { indicator: null, source: null, ambiguous: /umbral|threshold/.test(t) };
+  }
+  const TARGET_TEXT = { LT1: 'tu primer umbral de lactato (LT1)', LT2: 'tu segundo umbral de lactato (LT2)', VT1: 'tu primer umbral ventilatorio (VT1)', VT2: 'tu segundo umbral ventilatorio (VT2)' };
+  const INTENT_TEXT = { umbral: 'trabajar en una intensidad de umbral (la sesión no indica cuál)', vo2: 'trabajar a alta intensidad', aerobico: 'sumar trabajo aeróbico suave', cuestas: 'trabajar la fuerza en subida', fuerza: 'trabajar la fuerza', tecnica: 'trabajar técnica y soltura', otro: 'lo que indica tu entrenador en la sesión' };
+  const intentText = (intent, target) => (target && target.indicator ? `trabajar cerca de ${TARGET_TEXT[target.indicator]}` : INTENT_TEXT[intent] || INTENT_TEXT.otro);
 
-  // Relación de la ejecución con las referencias aplicables. refs: { LT1, LT2, FTP, ... } vigentes en la fecha.
-  // band: { indicator, linked: true } si la sesión está vinculada explícitamente a una banda aprobada.
+  // Relación de un valor con una referencia: tres resultados explícitos y «sin dato». Ritmo (s/km): más segundos es
+  // más lento; potencia (W): menos vatios es menos intensidad. La diferencia se guarda en la unidad de la referencia.
+  function relationTo(value, ref, unit) {
+    const v = num(value), r = num(ref);
+    if (v === null || r === null) return { relation: null, diff: null, unit };
+    if (unit === 's_km') { const d = round(v - r, 1); return { relation: d === 0 ? 'coincide' : d > 0 ? 'por_debajo' : 'por_encima', diff: Math.abs(d), unit, text: d === 0 ? 'al mismo ritmo' : `${Math.abs(Math.round(d)) || '<1'} s/km ${d > 0 ? 'más lento' : 'más rápido'}` }; }
+    const d = round(v - r, 1);
+    return { relation: d === 0 ? 'coincide' : d < 0 ? 'por_debajo' : 'por_encima', diff: Math.abs(d), unit, text: d === 0 ? 'con la misma potencia' : `${Math.abs(Math.round(d)) || '<1'} W ${d < 0 ? 'menos' : 'más'}` };
+  }
+
+  // Relación de la ejecución con las referencias aplicables. refs: { LT1, LT2, FTP, ... } vigentes en la fecha de la
+  // actividad. band: { indicator, linked, range: { min, max }, reps: [{ n, status, value, off }] } cuando el plan
+  // vincula explicitamente una banda aprobada a un indicador. «Cerca de» solo se afirma si todas las repeticiones
+  // observadas quedaron dentro de esa banda: el vínculo del plan no demuestra la ejecución.
   function thresholdReading({ discipline, plan = null, refs = {}, execution = {}, band = null } = {}) {
     const intent = planIntent(plan);
-    const out = { intent, applicable: true, reason: null, observed: null, below: {}, above: {}, near: null, evidence_level: intent ? 'previsto' : null, confirmed: false, references_used: [] };
+    const target = thresholdTarget(plan);
+    const out = { intent, target, applicable: true, reason: null, observed: null, relation: {}, below: {}, above: {}, equal: {}, near: null, band_result: null, band: null, evidence_level: intent ? 'previsto' : null, confirmed: false, exposure: 'desconocida', references_used: [] };
     if (!ENDURANCE.has(discipline)) {
       out.applicable = false; out.observed = 'no_aplica';
       out.reason = discipline === 'strength' ? 'En fuerza no se asigna un umbral por el pulso del circuito.' : discipline === 'football' ? 'En fútbol se usan la carga del club y los esfuerzos intermitentes, no umbrales de carrera.' : 'No hay una referencia de intensidad pertinente para esta actividad.';
@@ -304,14 +348,21 @@
       const r = refs[k];
       if (r.unit !== metric) continue;
       out.references_used.push({ indicator: k, value: num(r.value), unit: r.unit, date: iso(r.effective_date), method: r.method || null, protocol: r.protocol || null, id: r.id || null });
-      // Ritmo: más segundos por km = más lento = por debajo. Potencia: menos vatios = por debajo.
-      const below = metric === 's_km' ? value > num(r.value) : value < num(r.value);
-      out.below[k] = below; out.above[k] = !below && value !== num(r.value);
+      const rel = relationTo(value, r.value, metric);
+      out.relation[k] = rel;
+      out.below[k] = rel.relation === 'por_debajo'; out.above[k] = rel.relation === 'por_encima'; out.equal[k] = rel.relation === 'coincide';
     }
-    for (const k of ['LT1', 'LT2', 'VT1', 'VT2']) if (!(k in out.below)) { out.below[k] = null; out.above[k] = null; }
+    for (const k of THRESHOLD_KEYS) if (!(k in out.relation)) { out.relation[k] = null; out.below[k] = null; out.above[k] = null; out.equal[k] = null; }
     out.observed = out.references_used.length ? 'situado' : null;
-    if (band && band.linked && band.indicator && out.references_used.some(r => r.indicator === band.indicator)) { out.near = band.indicator; out.evidence_level = 'compatible_con'; }
-    else if (out.references_used.length) out.evidence_level = 'relacion';
+    out.evidence_level = out.references_used.length ? 'relacion' : out.evidence_level;
+    if (band && band.linked && band.indicator && out.references_used.some(r => r.indicator === band.indicator)) {
+      const reps = Array.isArray(band.reps) ? band.reps : [];
+      const measured = reps.filter(x => ['dentro', 'mas_rapida', 'mas_lenta'].includes(x.status));
+      const inside = measured.filter(x => x.status === 'dentro');
+      out.band = { indicator: band.indicator, range: band.range || null, inside: inside.map(x => x.n), outside: measured.filter(x => x.status !== 'dentro').map(x => ({ n: x.n, status: x.status, off: x.off })), unmeasured: reps.filter(x => !measured.includes(x)).map(x => x.n) };
+      out.band_result = !measured.length ? 'sin_dato' : inside.length === reps.length ? 'todas' : inside.length ? 'mixto' : 'ninguna';
+      if (out.band_result === 'todas') { out.near = band.indicator; out.evidence_level = 'compatible_con'; }
+    }
     return out;
   }
 
@@ -372,9 +423,13 @@
   function indicatorMonth(observations, { indicator, discipline, month }) {
     const { start, end } = monthBounds(month);
     const p = monthBounds(prevMonth(month));
-    const rows = (observations || []).filter(o => isActive(o) && o.indicator === indicator && o.discipline === discipline && (o.quality || 'valida') !== 'no_valida');
+    const same = (observations || []).filter(o => o.indicator === indicator && o.discipline === discipline);
+    // Solo referencias aceptadas y válidas; las pendientes de revisar y las no válidas se muestran aparte.
+    const rows = same.filter(o => isAccepted(o) && (o.quality || 'valida') !== 'no_valida');
     const curr = lastIn(rows, start, end);
-    const card = { indicator, label: INDICATORS[indicator].label, month, state: null, current: curr, previous: null, comparison: null, last_reference: null, interval_days: null, note: null };
+    const card = { indicator, label: INDICATORS[indicator].label, month, state: null, current: curr, previous: null, comparison: null, last_reference: null, interval_days: null, note: null,
+      pending: same.filter(o => isActive(o) && !isAccepted(o) && iso(o.effective_date) >= start && iso(o.effective_date) <= end),
+      invalid: same.filter(o => (o.quality || 'valida') === 'no_valida' && iso(o.effective_date) >= start && iso(o.effective_date) <= end) };
     if (!curr) {
       const last = rows.filter(o => iso(o.effective_date) < start).sort((a, b) => iso(a.effective_date).localeCompare(iso(b.effective_date))).pop() || null;
       card.state = last ? 'sin_nueva_evaluacion' : 'sin_datos';
@@ -413,12 +468,73 @@
     if (!prev) { out.reason = 'sin_mes_anterior'; return out; }
     if (indicator === 'EFFICIENCY_HR' && num(prev.ref_hr) !== num(curr.ref_hr)) { out.reason = 'pulso_de_referencia_distinto'; return out; }
     if (prev.method && curr.method && norm(prev.method) !== norm(curr.method)) { out.reason = 'algoritmo_distinto'; return out; }
+    // Evidencia nueva: fechas distintas y al menos una sesión que no estaba en el cierre anterior. Sin la lista de
+    // sesiones no se puede comprobar la cobertura: no se presenta como comparación.
+    const uniq = xs => [...new Set((xs || []).map(String))];
+    const a = uniq(prev.runs), b = uniq(curr.runs);
+    out.overlap_runs = b.filter(x => a.includes(x)).length;
+    out.new_runs = b.filter(x => !a.includes(x)).length;
+    out.overlapping_windows = Boolean(prev.window_to && curr.window_from && iso(curr.window_from) <= iso(prev.window_to));
+    out.last = curr;
+    if (iso(curr.date) === iso(prev.date)) { out.reason = 'sin_evidencia_nueva'; return out; }
+    if (!Array.isArray(curr.runs) || !Array.isArray(prev.runs) || !b.length) { out.reason = 'cobertura_desconocida'; return out; }
+    if (!out.new_runs) { out.reason = 'sin_evidencia_nueva'; return out; }
     out.comparable = true;
     out.gain_s_km = round(num(prev.pace_s_km) - num(curr.pace_s_km), 1);
-    const a = new Set(prev.runs || []);
-    out.overlap_runs = (curr.runs || []).filter(x => a.has(x)).length;
-    out.overlapping_windows = Boolean(prev.window_to && curr.window_from && iso(curr.window_from) <= iso(prev.window_to));
     return out;
+  }
+
+  // =====================================================================
+  // Historial mensual (3, 6 o 12 meses) a partir de cierres PUBLICADOS. Tres familias separadas:
+  // «prueba» (LT1, LT2, VT1, VT2, FTP…), «eficiencia» (ritmo a pulso fijo) y «estimacion» (modelo de campo).
+  // Un cambio de método, protocolo o pulso de referencia corta la serie. Un mes sin informe publicado o sin dato
+  // nuevo se muestra como hueco: nunca se rellena ni se interpola.
+  // =====================================================================
+  const HISTORY_FAMILY = s => (s === 'EFFICIENCY_HR' ? 'eficiencia' : s === 'THRESHOLD_ESTIMATE' ? 'estimacion' : 'prueba');
+  function monthHistory(reports, { discipline = 'run', series = 'LT2', months = 6, until }) {
+    const n = [3, 6, 12].includes(Number(months)) ? Number(months) : 6;
+    const family = HISTORY_FAMILY(series);
+    const slots = [];
+    let m = String(until).slice(0, 7);
+    for (let k = 0; k < n; k += 1) { slots.unshift(m); m = prevMonth(m); }
+    const mine = (reports || []).filter(r => (r.discipline || 'run') === discipline);
+    const byMonth = {};
+    for (const r of mine) { const k = iso(r.period_start).slice(0, 7); if (!byMonth[k] || (r.revision || 0) > (byMonth[k].revision || 0)) byMonth[k] = r; }
+    const available = new Set();
+    for (const r of mine) {
+      for (const c of (r.report && r.report.metrics && r.report.metrics.cards) || []) if (c.current || c.last_reference) available.add(c.indicator);
+      if (r.report && r.report.metrics && r.report.metrics.efficiency && r.report.metrics.efficiency.current) available.add('EFFICIENCY_HR');
+      if (r.report && r.report.metrics && r.report.metrics.estimate && r.report.metrics.estimate.current) available.add('THRESHOLD_ESTIMATE');
+    }
+    const points = slots.map(month => {
+      const r = byMonth[month];
+      if (!r) return { month, state: 'sin_informe', text: 'Sin cierre publicado' };
+      const met = (r.report && r.report.metrics) || {};
+      if (family === 'prueba') {
+        const c = (met.cards || []).find(x => x.indicator === series);
+        if (!c) return { month, state: 'sin_dato', text: 'Este indicador no se evaluó' };
+        if (!c.current) return { month, state: 'sin_dato', text: c.last_reference ? `Sin prueba nueva (última: ${dayLabel(c.last_reference.effective_date)})` : 'Sin medición' };
+        const o = c.current;
+        return { month, state: 'dato', value: num(o.value), unit: o.unit, label: o.unit === 'w' ? `${Math.round(num(o.value))} W` : `${pace(o.value)}/km`, date: iso(o.effective_date), method: o.method || null, protocol: o.protocol || null, protocol_version: o.protocol_version || null, card_state: c.state };
+      }
+      const x = family === 'eficiencia' ? met.efficiency : met.estimate;
+      if (!x || !x.current) return { month, state: 'sin_dato', text: 'Sin rodajes válidos' };
+      if (x.reason === 'sin_evidencia_nueva') return { month, state: 'sin_dato', text: 'Sin datos nuevos ese mes' };
+      return { month, state: 'dato', value: num(x.current.pace_s_km), unit: 's_km', label: `${pace(x.current.pace_s_km)}/km`, date: iso(x.current.date), method: x.current.method || null, ref_hr: x.current.ref_hr || null };
+    });
+    // Cortes de serie: solo se comparan puntos seguidos del mismo método, protocolo (versión mayor) y pulso.
+    let prev = null;
+    for (const p of points) {
+      if (p.state !== 'dato') continue;
+      if (prev) {
+        const changed = family === 'prueba' ? (norm(prev.method) !== norm(p.method) || norm(prev.protocol) !== norm(p.protocol) || majorOf(prev.protocol_version) !== majorOf(p.protocol_version) || !norm(p.protocol).trim())
+          : family === 'eficiencia' ? (num(prev.ref_hr) !== num(p.ref_hr) || norm(prev.method) !== norm(p.method)) : norm(prev.method) !== norm(p.method);
+        if (changed) { p.break = true; p.break_text = family === 'prueba' && !norm(p.protocol).trim() ? 'Sin protocolo registrado: no se une con el punto anterior.' : 'Cambio de método o protocolo: la serie empieza de nuevo.'; }
+        else { p.delta = family === 'prueba' && p.unit === 'w' ? round(p.value - prev.value, 1) : round(prev.value - p.value, 1); p.since = prev.month; }
+      }
+      prev = p;
+    }
+    return { discipline, series, family, months: n, until: slots[slots.length - 1], points, available: [...available], label: series === 'EFFICIENCY_HR' ? 'Ritmo a pulso fijo' : series === 'THRESHOLD_ESTIMATE' ? 'Ritmo umbral estimado (modelo)' : (INDICATORS[series] ? INDICATORS[series].label : series) };
   }
 
   // =====================================================================
@@ -472,20 +588,26 @@
   function buildSessionReport(input) {
     const { athlete, workout = null, activities = [], log = null, reflection = null, blocks = null, observations = [], previous = null, cutoff, today } = input;
     const act = activities[0] || null;
-    const date = workout ? iso(workout.workout_date) : activityLocalDate(act);
+    // La fecha del trabajo realizado es la fecha local efectiva de la actividad; el plan conserva la suya.
+    const plannedDate = workout ? iso(workout.workout_date) : null;
+    const actualDate = act ? activityLocalDate(act) : null;
+    const date = actualDate || plannedDate;
     const discipline = disciplineOf((act && act.sport) || (workout && workout.sport), (act && act.name) || (workout && workout.title));
     const ref = workout ? `w:${workout.id}` : `a:${act && (act.intervals_activity_id || act.id)}`;
     const r = baseReport({ type: 'session', athlete, key: reportKey('session', athlete.id, ref, null), period: { start: date, end: date }, discipline, cutoff });
     r.ref = { workout_id: workout ? workout.id : null, activity_ids: activities.map(a => a.intervals_activity_id || a.id) };
+    r.dates = { planned: plannedDate, actual: actualDate, moved_days: plannedDate && actualDate ? daysBetween(plannedDate, actualDate) : null };
     const E = r.evidence, av = r.athlete_view, annex = r.coach_annex;
     const facts = workout ? Movil.sessionFacts(workout) : { alternatives: [], optional: false, rpe_target: null };
     const outcome = workout ? Movil.sessionOutcome(workout, { today, reflection }) : null;
 
     // 1. Lo previsto
     if (workout) {
-      ev(E, { kind: 'dato', source: 'plan', date, text: `Plan: ${workout.title || 'Sesión'}`, value: workout.title || null, version: workout.updated_at || workout.created_at || null });
+      ev(E, { kind: 'dato', source: 'plan', date: plannedDate, text: `Plan: ${workout.title || 'Sesión'}`, value: workout.title || null, version: workout.updated_at || workout.created_at || null });
+      if (r.dates.moved_days) ev(E, { kind: 'dato', source: 'actividad', date: actualDate, text: `Prevista el ${dayLabel(plannedDate)}, realizada el ${dayLabel(actualDate)} (fecha local de inicio). Las referencias se aplican a la fecha realizada.` });
       av.sections.push({ id: 'previsto', title: 'Lo previsto', rows: [
         { label: 'Disciplina', value: DISCIPLINE_LABEL[disciplineOf(workout.sport, workout.title)] },
+        r.dates.moved_days ? { label: 'Fecha', value: `Prevista el ${dayLabel(plannedDate)} · hecha el ${dayLabel(actualDate)}` } : null,
         workout.session_objective || workout.purpose ? { label: 'Para qué', value: workout.session_objective || workout.purpose } : null,
         workout.summary ? { label: 'Trabajo principal', value: workout.summary } : null,
         num(workout.planned_duration_min) ? { label: 'Duración prevista', value: `${Math.round(num(workout.planned_duration_min))} min` } : null,
@@ -547,22 +669,50 @@
     ] });
     if (instr && instr.state === 'cambio_sin_autorizar') annex.conflicts.push('El atleta eligió una alternativa que no estaba autorizada en la sesión.');
 
-    // 4. Qué se trabajó (umbrales, según 02_UMBRALES)
+    // 4. Qué se trabajó (umbrales, según 02_UMBRALES). La ejecución se lee con las referencias vigentes en la fecha
+    // realizada; el plan y sus referencias se guardan aparte.
     const refs = referencesAt(observations, { discipline, date });
+    const planRefs = plannedDate && plannedDate !== date ? referencesAt(observations, { discipline, date: plannedDate }) : null;
     const workPace = exec && exec.reps.length ? (() => { const v = exec.reps.map(x => x.value).filter(Boolean); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; })() : null;
-    const band = workout && /lt2|umbral/i.test(`${workout.title} ${workout.session_objective || ''}`) && refs.LT2 && exec && exec.inside !== null ? { indicator: 'LT2', linked: Boolean(Movil.sessionFacts(workout) && (workout.threshold_link === 'LT2' || (Array.isArray(workout.blocks) && workout.blocks.some(b => b && b.type === 'runflow_meta' && b.threshold_link === 'LT2')))) } : null;
+    const target = thresholdTarget(workout);
+    const bandRange = work.find(b => b.target && b.target.pace) ? work.find(b => b.target && b.target.pace).target.pace : null;
+    const band = target.indicator && target.source === 'plan' && exec && bandRange ? { indicator: target.indicator, linked: true, range: bandRange, reps: exec.reps } : null;
     const thr = thresholdReading({ discipline, plan: workout, refs, execution: { pace_s_km: workPace, power_w: act && act.raw_summary ? num(act.raw_summary.icu_average_watts || act.raw_summary.average_watts) : null }, band });
+    if (planRefs) thr.plan_references = Object.values(planRefs).filter(x => INDICATORS[x.indicator] && INDICATORS[x.indicator].kind === 'measured').map(x => ({ indicator: x.indicator, value: num(x.value), unit: x.unit, date: iso(x.effective_date) }));
     r.threshold = thr;
+    const refText = x => `${x.indicator} (${x.unit === 'w' ? `${x.value} W` : `${pace(x.value)}/km`}, ${dayLabel(x.date)})`;
+    const ordinalList = ns => (ns.length === 1 ? `la ${ns[0]}.ª serie` : `${ns.slice(0, -1).map(n => `la ${n}.ª`).join(', ')} y la ${ns[ns.length - 1]}.ª serie`);
+    const words = ['cero', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez'];
+    const offWord = o => `${o.status === 'mas_rapida' ? 'más rápida' : 'más lenta'}${num(o.off) !== null ? ` (${Math.round(o.off) >= 1 ? `${Math.round(o.off)} s/km` : 'menos de 1 s/km'})` : ''}`;
     let worked;
+    const goal = thr.intent ? `Buscábamos ${intentText(thr.intent, thr.target)}.` : '';
     if (!thr.applicable) worked = thr.reason;
     else if (!thr.intent) worked = 'La sesión no indicaba un objetivo de intensidad concreto.';
-    else if (!thr.references_used.length) worked = `${cap(INTENT_TEXT[thr.intent] || 'El objetivo de la sesión')} era lo previsto. ${thr.reason}`;
-    else if (thr.near) { const rf = thr.references_used.find(x => x.indicator === thr.near); worked = `Buscábamos ${INTENT_TEXT[thr.intent]}. El ritmo de las series es compatible con ese objetivo. Tu referencia ${rf.indicator} del ${dayLabel(rf.date)} era ${pace(rf.value)}/km.`; }
-    else { const parts = thr.references_used.map(x => `${thr.below[x.indicator] ? 'por debajo' : 'por encima'} de tu ${x.indicator} (${x.unit === 'w' ? `${x.value} W` : `${pace(x.value)}/km`}, ${dayLabel(x.date)})`); worked = `Buscábamos ${INTENT_TEXT[thr.intent]}. El trabajo quedó ${parts.join(' y ')}.${thr.below.LT2 && thr.below.LT1 === null ? ' Sin una medición de LT1 no podemos decir si estuvo por debajo del primer umbral.' : ''}`; }
+    else if (!thr.references_used.length) worked = `${cap(intentText(thr.intent, thr.target))} era lo previsto. ${thr.reason}`;
+    else {
+      const parts = [goal];
+      if (thr.target.ambiguous && !thr.target.indicator) parts.push('El plan no indica a qué umbral se refería: no lo asumimos.');
+      if (thr.band) {
+        const bandTxt = thr.band.range ? ` (${pace(thr.band.range.min)}–${pace(thr.band.range.max)}/km)` : '';
+        if (thr.band_result === 'todas') parts.push(`${thr.band.inside.length === 1 ? 'La serie quedó' : `Las ${words[thr.band.inside.length] || thr.band.inside.length} series quedaron`} dentro de la banda prevista para ${thr.band.indicator}${bandTxt}: el ritmo es compatible con ese objetivo.`);
+        else if (thr.band_result === 'mixto') parts.push(`${cap(ordinalList(thr.band.inside))} ${thr.band.inside.length === 1 ? 'quedó' : 'quedaron'} dentro de la banda prevista para ${thr.band.indicator}${bandTxt}; ${thr.band.outside.map(o => `la ${o.n}.ª fue ${offWord(o)}`).join(' y ')}.`);
+        else if (thr.band_result === 'ninguna') parts.push(`Ninguna serie quedó dentro de la banda prevista para ${thr.band.indicator}${bandTxt}: ${thr.band.outside.every(o => o.status === 'mas_lenta') ? 'todas fueron más lentas' : thr.band.outside.every(o => o.status === 'mas_rapida') ? 'todas fueron más rápidas' : thr.band.outside.map(o => `la ${o.n}.ª fue ${offWord(o)}`).join(', ')}. No podemos decir que trabajaras cerca de ${thr.band.indicator}.`);
+        else parts.push(`No hay ritmo por serie para compararlo con la banda prevista para ${thr.band.indicator}.`);
+      }
+      const rels = thr.references_used.map(x => ({ x, rel: thr.relation[x.indicator] })).filter(o => o.rel && o.rel.relation);
+      const unitWord = thr.references_used[0] && thr.references_used[0].unit === 'w' ? 'La potencia media de las series' : 'El ritmo medio de las series';
+      if (rels.length) parts.push(`${unitWord} ${rels.map(({ x, rel }) => (rel.relation === 'coincide' ? `coincidió con tu ${refText(x)}` : `fue ${rel.text} que tu ${refText(x)}`)).join(' y ')}.`);
+      if (thr.relation.LT2 && thr.relation.LT2.relation === 'por_debajo' && thr.relation.LT1 === null && !thr.near) parts.push('Sin una medición de LT1 no podemos decir si estuvo por debajo del primer umbral.');
+      if (thr.band && thr.band_result === 'mixto') parts.push('Sin el registro continuo no sabemos cuánto tiempo pasaste dentro de la banda.');
+      worked = parts.filter(Boolean).join(' ');
+    }
     const zoneDetail = exec ? (exec.seconds_in_zone === null ? 'Tenemos el ritmo medio de cada serie. Para saber cuántos minutos estuviste dentro de la franja necesitaríamos el ritmo a lo largo de cada tramo.' : `${minutes(exec.seconds_in_zone)} dentro de la franja según el registro continuo.`) : null;
     av.sections.push({ id: 'trabajado', title: thr.applicable ? '¿Qué umbral trabajaste?' : 'Qué se trabajó', text: worked, learn: true });
     if (zoneDetail) av.details.push({ q: '¿Cuánto tiempo estuve en zona?', a: zoneDetail });
-    if (thr.references_used.length) ev(E, { kind: thr.near ? 'inferencia' : 'dato', source: 'referencias', date, text: `Referencias vigentes el ${dayLabel(date)}: ${thr.references_used.map(x => `${x.indicator} ${x.unit === 'w' ? `${x.value} W` : `${pace(x.value)}/km`} (${x.method || 'método sin indicar'}, ${dayLabel(x.date)})`).join('; ')}` });
+    if (thr.references_used.length) ev(E, { kind: 'dato', source: 'referencias', date, text: `Referencias vigentes el ${dayLabel(date)} (fecha realizada): ${thr.references_used.map(x => `${x.indicator} ${x.unit === 'w' ? `${x.value} W` : `${pace(x.value)}/km`} (${x.method || 'método sin indicar'}, ${dayLabel(x.date)})`).join('; ')}` });
+    if (thr.band) ev(E, { kind: thr.near ? 'inferencia' : 'dato', source: 'plan + series', date, text: `Banda prevista para ${thr.band.indicator}: dentro ${thr.band.inside.length} de ${thr.band.inside.length + thr.band.outside.length + thr.band.unmeasured.length} series${thr.near ? '; compatible con el objetivo' : '; no se afirma cercanía'}.` });
+    if (thr.target.ambiguous && !thr.target.indicator) annex.review_criteria.push('El plan habla de «umbral» sin indicar LT1, LT2, VT1 o VT2: conviene vincular la sesión al indicador concreto.');
+    if (thr.plan_references && thr.plan_references.length) annex.method.push(`Sesión movida: el plan era del ${dayLabel(plannedDate)} y se hizo el ${dayLabel(date)}. La ejecución se lee con las referencias vigentes el ${dayLabel(date)}; las del día previsto se guardan aparte.`);
     if (discipline === 'football' && athlete.minor) annex.method.push('Deportista menor: no se aplican referencias de adultos.');
 
     // 5. Cómo respondió
@@ -621,7 +771,7 @@
       : !log ? 'Cuando valores la sesión, el informe incluirá cómo respondiste.'
       : exec && exec.outside ? 'Regular el ritmo desde la primera serie suele ayudar a terminar dentro del rango.'
       : 'Anota cómo te levantas mañana: ayuda a leer la respuesta a esta sesión.';
-    av.lesson = thr.applicable && thr.intent === 'umbral' ? { id: 'umbrales', title: '¿Qué significan LT1 y LT2?' } : null;
+    av.lesson = thr.applicable && (thr.intent === 'umbral' || thr.target.indicator) ? { id: 'umbrales', title: '¿Qué significan LT1 y LT2?' } : null;
     if (thr.applicable) av.details.push({ q: '¿Qué significan LT1 y LT2?', a: 'Son dos referencias de intensidad obtenidas en una prueba de lactato. La primera ayuda a situar los esfuerzos suaves. La segunda orienta el trabajo sostenido más exigente. Una sesión cerca de una referencia no la vuelve a medir.' });
 
     annex.method.push(`Bloques: ${blocks && blocks.segmentation ? blocks.segmentation : 'sin segmentación'}; rango inclusivo; sin serie temporal no se calculan minutos en zona.`);
@@ -629,7 +779,7 @@
     annex.review_criteria.push('Comprobar que el texto para el atleta no promete cambios de calendario ni habla en nombre del entrenador.');
     if (thr.applicable && !thr.references_used.length) annex.review_criteria.push('Sin referencia individual: valorar si conviene revisar pruebas previas o proponer un protocolo.');
     r.metrics = { execution: exec, outcome, instruction: instr, coverage: null };
-    r.sources = { workout: workout ? { id: workout.id, updated_at: workout.updated_at || null, title: workout.title, blocks: workout.blocks || null } : null, activities: activities.map(a => ({ id: a.intervals_activity_id || a.id, duration_sec: a.duration_sec, distance_m: a.distance_m, avg_hr: a.avg_hr })), log: log ? { status: log.status, rpe: log.rpe, minutes: log.actual_duration_min, pain: log.pain, feeling: log.feeling } : null, reflection: reflection ? { legs_load: reflection.legs_load, plan_variant: reflection.plan_variant, planned_reps: reflection.planned_reps, done_reps: reflection.done_reps } : null, refs: thr.references_used, blocks: work.map(b => [b.duration_seconds, b.pace_sec_per_km]) };
+    r.sources = { workout: workout ? { id: workout.id, updated_at: workout.updated_at || null, title: workout.title, blocks: workout.blocks || null } : null, activities: activities.map(a => ({ id: a.intervals_activity_id || a.id, duration_sec: a.duration_sec, distance_m: a.distance_m, avg_hr: a.avg_hr })), log: log ? { status: log.status, rpe: log.rpe, minutes: log.actual_duration_min, pain: log.pain, pain_area: log.pain_area || null, feeling: log.feeling, comment: log.comment || null } : null, reflection: reflection ? { legs_load: reflection.legs_load, strength_focus: reflection.strength_focus ?? null, plan_variant: reflection.plan_variant, instruction_followed: reflection.instruction_followed ?? null, planned_reps: reflection.planned_reps, done_reps: reflection.done_reps, dose_pct: reflection.dose_pct ?? null } : null, dates: r.dates, refs: thr.references_used, blocks: work.map(b => [b.duration_seconds, b.pace_sec_per_km]) };
     r.source_fingerprint = fingerprint(r.sources);
     r.generation_status = r.missing.length ? 'parcial' : 'completo';
     return r;
@@ -694,60 +844,99 @@
     r.metrics = { cards, efficiency: eff, estimate: est };
     const compared = cards.filter(c => c.state === 'comparado');
     const unit = v => (v.unit === 'w' ? `${Math.round(num(v.value))} W` : `${pace(v.value)}/km`);
-    const gainText = c => (c.current.unit === 'w' ? `${c.comparison.delta > 0 ? '+' : ''}${c.comparison.delta} W` : `${Math.abs(c.comparison.delta)} s/km ${c.comparison.delta >= 0 ? 'más rápido' : 'más lento'}`);
+    // Diferencia con el signo propio de cada unidad: ritmo en s/km (más rápido/más lento), potencia en W (más/menos).
+    const gainText = c => (c.comparison.delta === 0 ? (c.current.unit === 'w' ? 'Misma potencia' : 'Mismo ritmo') : c.current.unit === 'w' ? `${Math.abs(c.comparison.delta)} W ${c.comparison.delta > 0 ? 'más' : 'menos'}` : `${Math.abs(c.comparison.delta)} s/km ${c.comparison.delta > 0 ? 'más rápido' : 'más lento'}`);
+    const short = c => INDICATORS[c.indicator].short;
+    const names = list => list.map(short).join(' y ');
     const discLabel = DISCIPLINE_LABEL[discipline];
+    // La cabecera se construye a partir de cada tarjeta, en este orden de prioridad.
+    const by = st => cards.filter(c => c.state === st);
+    const firsts = by('punto_de_partida'), lastCmp = by('ultima_comparacion'), notCmp = by('no_comparable'), none = cards.filter(c => ['sin_nueva_evaluacion', 'sin_datos'].includes(c.state));
+    const rest = [];
+    for (const c of firsts) rest.push(`${short(c)}: primera medición el ${dayLabel(c.current.effective_date)}, punto de partida.`);
+    for (const c of lastCmp) rest.push(`${short(c)}: comparación con la prueba del ${dayLabel(c.previous.effective_date)} (${c.interval_days} días), no mensual.`);
+    for (const c of notCmp) rest.push(`${short(c)}: nueva medición, sin comparación posible.`);
+    for (const c of none) rest.push(c.last_reference ? `${short(c)} sigue con la referencia del ${dayLabel(c.last_reference.effective_date)}.` : `Todavía no hay medición de ${short(c)}.`);
     if (compared.length) {
       const first = compared[0].current;
       const method = first.method ? first.method.toLowerCase() : 'prueba';
-      av.headline = compared.every(c => c.comparison.delta > 0) ? `Más rápido en ${compared.length === 2 ? 'ambos umbrales' : compared.map(c => INDICATORS[c.indicator].short).join(' y ')}` : 'Cambios en tus referencias';
-      av.summary = `Comparamos las pruebas del ${dayLabel(compared[0].previous.effective_date)} y del ${dayLabel(first.effective_date)}, realizadas con el mismo protocolo.`;
-      av.facts = compared.slice(0, 2).map(c => [c.current.unit === 'w' ? `${c.comparison.delta > 0 ? '+' : ''}${c.comparison.delta} W` : `${Math.abs(c.comparison.delta)} s/km`, `${c.comparison.delta >= 0 ? (c.current.unit === 'w' ? 'más en' : 'más rápido en') : 'más lento en'} ${INDICATORS[c.indicator].short}`]);
+      const allUp = compared.every(c => c.comparison.delta > 0), allSame = compared.every(c => c.comparison.delta === 0);
+      av.headline = allUp ? (first.unit === 'w' ? `Más potencia en ${names(compared)}` : `Más rápido en ${compared.length === 2 && compared.every(c => ['LT1', 'LT2'].includes(c.indicator)) ? 'ambos umbrales' : names(compared)}`) : allSame ? `Sin cambios en ${names(compared)}` : 'Cambios en tus referencias';
+      av.summary = [`Comparamos las pruebas del ${dayLabel(compared[0].previous.effective_date)} y del ${dayLabel(first.effective_date)}, realizadas con el mismo protocolo.`, ...rest].join(' ');
+      av.facts = compared.slice(0, 2).map(c => [c.comparison.delta === 0 ? '=' : c.current.unit === 'w' ? `${c.comparison.delta > 0 ? '+' : '−'}${Math.abs(c.comparison.delta)} W` : `${Math.abs(c.comparison.delta)} s/km`, c.comparison.delta === 0 ? `igual en ${short(c)}` : `${c.current.unit === 'w' ? (c.comparison.delta > 0 ? 'más en' : 'menos en') : c.comparison.delta > 0 ? 'más rápido en' : 'más lento en'} ${short(c)}`]);
       av.kicker = `${discLabel} · Evaluación de ${method}`;
+    } else if (lastCmp.length) {
+      const c = lastCmp[0];
+      av.headline = `Cambio desde tu prueba de ${MONTHS[Number(iso(c.previous.effective_date).slice(5, 7)) - 1]}`;
+      av.summary = rest.join(' ');
+      av.facts = lastCmp.slice(0, 2).map(x => [gainText(x), `${short(x)} · ${x.interval_days} días`]);
+      av.kicker = `${discLabel} · Comparación no mensual`;
+    } else if (firsts.length) {
+      av.headline = `Primera prueba de ${names(firsts)}`;
+      av.summary = [`La prueba del ${dayLabel(firsts[0].current.effective_date)} es tu punto de partida. Con la próxima, hecha con el mismo protocolo, podremos comparar.`, ...rest.filter(t => !/punto de partida/.test(t))].join(' ');
+      av.facts = firsts.slice(0, 2).map(x => [unit(x.current), `${short(x)} · ${dayLabel(x.current.effective_date)}`]);
+      av.kicker = `${discLabel} · Primera medición`;
+    } else if (notCmp.length) {
+      av.headline = `Nueva prueba de ${names(notCmp)}`;
+      av.summary = [`No se puede restar a la anterior: ${notCmp[0].note}`, ...rest.filter(t => !/sin comparación posible/.test(t))].join(' ');
+      av.facts = notCmp.slice(0, 2).map(x => [unit(x.current), `${short(x)} · ${dayLabel(x.current.effective_date)}`]);
+      av.kicker = `${discLabel} · Comparación imposible`;
     } else {
-      const last = cards.map(c => c.current || c.last_reference).filter(Boolean);
+      const last = cards.map(c => c.last_reference).filter(Boolean).sort((a, b) => iso(b.effective_date).localeCompare(iso(a.effective_date)));
       av.headline = last.length ? `Tu último test fue en ${MONTHS[Number(iso(last[0].effective_date).slice(5, 7)) - 1]}` : 'Todavía no hay una prueba de umbrales';
       av.summary = last.length ? (eff.comparable ? 'Este mes tenemos rodajes comparables. Falta una segunda prueba para saber si tus umbrales han cambiado.' : 'Sin nueva evaluación este mes. Tus referencias siguen siendo las de la última prueba.') : 'Sin una prueba no podemos situar tus umbrales. Tu entrenador puede revisar pruebas previas o proponer un protocolo.';
-      av.facts = cards.filter(c => c.current || c.last_reference).slice(0, 2).map(c => { const o = c.current || c.last_reference; return [unit(o), `${INDICATORS[c.indicator].short} · ${dayLabel(o.effective_date)}`]; });
+      av.facts = cards.filter(c => c.last_reference).slice(0, 2).map(c => [unit(c.last_reference), `${short(c)} · ${dayLabel(c.last_reference.effective_date)}`]);
       av.kicker = `${discLabel} · Sin nueva evaluación`;
     }
     av.sections.push({ id: 'sabemos', title: 'Qué sabemos y qué no', text: [
-      compared.length ? `Hay dos mediciones comparables de ${compared.map(c => INDICATORS[c.indicator].short).join(' y ')}.` : 'No hay dos mediciones comparables de tus umbrales este mes.',
-      cards.filter(c => ['sin_nueva_evaluacion', 'sin_datos'].includes(c.state)).length ? `Sin nueva evaluación de ${cards.filter(c => ['sin_nueva_evaluacion', 'sin_datos'].includes(c.state)).map(c => INDICATORS[c.indicator].short).join(' ni ')}.` : null,
-      cards.filter(c => c.state === 'no_comparable').map(c => `${INDICATORS[c.indicator].short}: ${c.note}`).join(' ') || null,
+      compared.length ? `Hay dos mediciones comparables de ${names(compared)}.` : 'No hay dos mediciones comparables del mismo mes seguido.',
+      ...rest,
+      cards.some(c => c.pending.length) ? `Hay ${cards.reduce((n, c) => n + c.pending.length, 0)} medición(es) pendientes de que tu entrenador las revise: todavía no cuentan como referencia.` : null,
     ].filter(Boolean).join(' ') });
     for (const c of cards) {
       if (c.state === 'comparado' || c.state === 'ultima_comparacion') {
         ev(E, { kind: 'dato', source: c.current.source || 'prueba', date: iso(c.current.effective_date), text: `${c.indicator} ${unit(c.previous)} (${dayLabel(c.previous.effective_date)}) → ${unit(c.current)} (${dayLabel(c.current.effective_date)})`, method: c.current.method, protocol: c.current.protocol });
-        av.sections.push({ id: `card-${c.indicator}`, kind: 'change', title: INDICATORS[c.indicator].label.replace(' · ', ' · '), from: c.previous.unit === 'w' ? `${Math.round(num(c.previous.value))}` : pace(c.previous.value), to: unit(c.current), tag: num(c.previous.hr_ppm) && num(c.current.hr_ppm) ? `${c.previous.hr_ppm} → ${c.current.hr_ppm} ppm` : gainText(c),
-          text: `${c.comparison.delta > 0 ? `En la segunda prueba alcanzaste ${INDICATORS[c.indicator].short} a un ritmo más rápido` : c.comparison.delta < 0 ? `En la segunda prueba ${INDICATORS[c.indicator].short} salió a un ritmo más lento` : `${INDICATORS[c.indicator].short} salió al mismo ritmo`}${c.comparison.hr_change_ppm === 0 ? '. El pulso en ese punto fue el mismo.' : c.comparison.hr_change_ppm !== null ? ` con un pulso ${Math.abs(c.comparison.hr_change_ppm) <= 2 ? 'parecido' : c.comparison.hr_change_ppm > 0 ? 'más alto' : 'más bajo'}.` : '.'}${c.state === 'ultima_comparacion' ? ` ${c.note}` : ''}`, dates: [iso(c.previous.effective_date), iso(c.current.effective_date)] });
+        const d = c.comparison.delta, w = c.current.unit === 'w';
+        av.sections.push({ id: `card-${c.indicator}`, kind: 'change', state: c.state, title: INDICATORS[c.indicator].label, from: w ? `${Math.round(num(c.previous.value))}` : pace(c.previous.value), to: unit(c.current), tag: num(c.previous.hr_ppm) && num(c.current.hr_ppm) ? `${c.previous.hr_ppm} → ${c.current.hr_ppm} ppm` : gainText(c),
+          text: `${d > 0 ? `En la segunda prueba alcanzaste ${short(c)} ${w ? 'con más potencia' : 'a un ritmo más rápido'}` : d < 0 ? `En la segunda prueba ${short(c)} salió ${w ? 'con menos potencia' : 'a un ritmo más lento'}` : `${short(c)} salió ${w ? 'con la misma potencia' : 'al mismo ritmo'}`}${c.comparison.hr_change_ppm === 0 ? '. El pulso en ese punto fue el mismo.' : c.comparison.hr_change_ppm !== null ? ` con un pulso ${Math.abs(c.comparison.hr_change_ppm) <= 2 ? 'parecido' : c.comparison.hr_change_ppm > 0 ? 'más alto' : 'más bajo'}.` : '.'}${c.state === 'ultima_comparacion' ? ` ${c.note}` : ''}`, dates: [iso(c.previous.effective_date), iso(c.current.effective_date)] });
+      } else if (c.state === 'no_comparable') {
+        ev(E, { kind: 'dato', source: c.current.source || 'prueba', date: iso(c.current.effective_date), text: `${c.indicator} ${unit(c.previous)} (${dayLabel(c.previous.effective_date)}) y ${unit(c.current)} (${dayLabel(c.current.effective_date)}) por separado: ${c.note}` });
+        av.sections.push({ id: `card-${c.indicator}`, kind: 'reference', state: c.state, title: INDICATORS[c.indicator].label, to: unit(c.current), tag: 'Sin comparación',
+          text: `${dayLabel(c.previous.effective_date)}: ${unit(c.previous)}${c.previous.protocol ? ` (${c.previous.protocol})` : ''}. ${dayLabel(c.current.effective_date)}: ${unit(c.current)}${c.current.protocol ? ` (${c.current.protocol})` : ''}. ${c.note} Falta confirmar que se midieron igual.` });
       } else {
         const o = c.current || c.last_reference;
         av.sections.push({ id: `card-${c.indicator}`, kind: 'reference', title: INDICATORS[c.indicator].label, to: o ? unit(o) : '—', tag: o ? dayLabelYear(o.effective_date) : 'Sin dato', text: c.state === 'sin_nueva_evaluacion' ? `${o.method ? `Medido con ${o.method.toLowerCase()}. ` : ''}Sin nueva evaluación este mes.` : c.note, state: c.state });
         if (!o) missing(r.missing, c.indicator, 'Sin ninguna medición registrada.');
       }
+      if (c.pending.length) r.coach_annex.pending_data.push(`${short(c)}: ${c.pending.length} medición(es) pendientes de aceptar.`);
+      if (c.invalid.length) r.coach_annex.method.push(`${short(c)}: ${c.invalid.length} medición(es) marcadas como no válidas, descartadas.`);
     }
     // Eficiencia a pulso constante: su propia serie y método; no mide LT1.
     if (eff.current) {
       av.sections.push({ id: 'eficiencia', kind: 'change', title: `Ritmo a ${eff.current.ref_hr} ppm`, from: eff.previous && eff.comparable ? pace(eff.previous.pace_s_km) : null, to: `${pace(eff.current.pace_s_km)}/km`,
-        tag: eff.comparable ? (Math.round(eff.gain_s_km) === 0 ? 'Sin cambio' : `${Math.abs(Math.round(eff.gain_s_km))} s/km ${eff.gain_s_km > 0 ? 'más rápido' : 'más lento'}`) : 'Sin comparación',
-        text: eff.comparable ? `Comparación de rodajes similares de ${MONTHS[Number(prevMonth(month).slice(5, 7)) - 1]} y ${MONTHS[Number(month.slice(5, 7)) - 1]}. ${eff.gain_s_km > 0 ? 'Es una señal favorable de eficiencia a ese pulso.' : 'No muestra una mejora de eficiencia a ese pulso.'} Por sí sola no indica dónde está tu primer umbral.` : eff.reason === 'pulso_de_referencia_distinto' ? 'El pulso de referencia cambió: no es el mismo esfuerzo y no se comparan.' : 'Todavía no hay un mes anterior comparable.' });
+        tag: eff.comparable ? (Math.round(eff.gain_s_km) === 0 ? 'Sin cambio' : `${Math.abs(Math.round(eff.gain_s_km))} s/km ${eff.gain_s_km > 0 ? 'más rápido' : 'más lento'}`) : eff.reason === 'sin_evidencia_nueva' ? 'Sin datos nuevos' : 'Sin comparación',
+        text: eff.comparable ? `Comparación de rodajes similares de ${MONTHS[Number(prevMonth(month).slice(5, 7)) - 1]} y ${MONTHS[Number(month.slice(5, 7)) - 1]} (${eff.new_runs} rodaje${eff.new_runs === 1 ? '' : 's'} nuevo${eff.new_runs === 1 ? '' : 's'}${eff.overlap_runs ? `, ${eff.overlap_runs} compartido${eff.overlap_runs === 1 ? '' : 's'} con el cierre anterior` : ''}). ${eff.gain_s_km > 0 ? 'Es una señal favorable de eficiencia a ese pulso.' : 'No muestra una mejora de eficiencia a ese pulso.'} Por sí sola no indica dónde está tu primer umbral.`
+          : eff.reason === 'pulso_de_referencia_distinto' ? 'El pulso de referencia cambió: no es el mismo esfuerzo y no se comparan.'
+          : eff.reason === 'sin_evidencia_nueva' ? `Este mes no entró ningún rodaje nuevo comparable. La última cifra es la del ${dayLabel(eff.previous.date)}; falta información para saber si ha cambiado.`
+          : eff.reason === 'cobertura_desconocida' ? 'No sabemos qué rodajes entran en cada cierre: no se presenta como comparación.'
+          : 'Todavía no hay un mes anterior comparable.' });
       ev(E, { kind: 'inferencia', source: 'form-metrics (ritmo a pulso fijo)', date: iso(eff.current.date), text: `Ritmo a ${eff.current.ref_hr} ppm: ${pace(eff.current.pace_s_km)}/km${eff.comparable ? ` (antes ${pace(eff.previous.pace_s_km)}/km)` : ''}` });
     } else missing(r.missing, 'eficiencia', 'Sin rodajes válidos con pulso este mes.');
     if (est.current) {
-      av.details.push({ q: '¿Y el ritmo umbral estimado?', a: est.comparable
+      av.details.push({ q: '¿Y el ritmo umbral estimado?', a: est.reason === 'sin_evidencia_nueva' ? `El modelo de carrera no recibió carreras nuevas este mes: sigue en ${pace(est.current.pace_s_km)} min/km, la cifra del ${dayLabel(est.previous.date)}. No es una evaluación nueva.` : est.comparable
         ? `${Math.round(est.gain_s_km) === 0 ? `El modelo de carrera se mantuvo en ${pace(est.current.pace_s_km)} min/km en los dos cierres mensuales. Es` : `El modelo de carrera pasó de ${pace(est.previous.pace_s_km)} a ${pace(est.current.pace_s_km)} min/km en los dos cierres mensuales. Esa diferencia de ${Math.abs(Math.round(est.gain_s_km))} s/km es`} una estimación de rendimiento. Se guarda aparte de las mediciones de lactato.${est.overlapping_windows ? ` Las dos ventanas se solapan y comparten ${est.overlap_runs} sesiones: no son dos pruebas independientes.` : ''}`
         : `El modelo de carrera estima ${pace(est.current.pace_s_km)} min/km al cierre del mes. Es una estimación de rendimiento, no una medición de lactato.` });
       ev(E, { kind: 'inferencia', source: 'form-metrics.threshold.estimate', date: iso(est.current.date), text: `Ritmo umbral estimado ${pace(est.current.pace_s_km)}/km (ventana ${dayLabel(est.current.window_from)}–${dayLabel(est.current.window_to)}, ${(est.current.runs || []).length} carreras)` });
     }
     av.details.push({ q: '¿Cuánta confianza merece el cambio?', a: compared.length ? 'Estas son las diferencias observadas en las dos pruebas. Para valorar cuánto supera el cambio la variación habitual, hace falta conocer la precisión del protocolo. Tus zonas siguen a la espera de la revisión del entrenador.' : 'Sin dos pruebas comparables no hay cambio que valorar. Los informes nunca cambian tus zonas por sí solos.' });
     av.details.push({ q: '¿Qué significan LT1 y LT2?', a: 'Son dos referencias de intensidad obtenidas en una prueba de lactato. La primera ayuda a situar los esfuerzos suaves. La segunda orienta el trabajo sostenido más exigente. Una sesión cerca de una referencia no la vuelve a medir.' });
-    av.history = { available: [3, 6, 12], indicators };
+    av.history = { available: [3, 6, 12], indicators, series: [...indicators, 'EFFICIENCY_HR', 'THRESHOLD_ESTIMATE'], discipline };
     r.coach_annex.method.push('Cada indicador se compara solo con el mismo método, protocolo y versión. La revisión de 28 días de M03 es independiente del mes natural.');
     r.coach_annex.method.push('La eficiencia y la estimación del modelo son series propias: no sustituyen a LT1/LT2.');
     if (!compared.length) r.coach_annex.review_criteria.push('Sin evaluación nueva: valorar revisar pruebas previas, aprovechar un rodaje comparable o proponer un protocolo. No se programan tests máximos automáticamente.');
     r.coach_annex.review_criteria.push('Los informes no actualizan zonas ni referencias: cualquier cambio lo decide el entrenador aparte.');
     if (activities_in_month !== null) r.coach_annex.method.push(`Actividades del mes usadas: ${activities_in_month}.`);
-    r.sources = { obs: obs.filter(o => o.discipline === discipline).map(o => [o.id, o.indicator, o.value, o.effective_date, o.status]), eff: [eff.current && eff.current.pace_s_km, eff.previous && eff.previous.pace_s_km], est: [est.current && est.current.pace_s_km, est.previous && est.previous.pace_s_km] };
+    r.sources = { acts: input.activity_ids || null, obs: obs.filter(o => o.discipline === discipline).map(o => [o.id, o.indicator, o.value, o.effective_date, o.status, o.quality || 'valida', o.method || null, o.protocol || null]), eff: [eff.current && eff.current.pace_s_km, eff.previous && eff.previous.pace_s_km], est: [est.current && est.current.pace_s_km, est.previous && est.previous.pace_s_km] };
     r.source_fingerprint = fingerprint(r.sources);
     r.generation_status = r.missing.length ? 'parcial' : 'completo';
     return r;
@@ -838,9 +1027,9 @@
   return {
     ALGORITHM_VERSION, INDICATORS, DISCIPLINE_LABEL, TYPE_LABEL, OBJECTIVE_LABEL, REASON_TEXT,
     disciplineOf, validateObservation, referenceAt, referencesAt, comparable, compareObservations,
-    blockExecution, signalCoverage, instructionOutcome, planIntent, thresholdReading,
+    blockExecution, signalCoverage, instructionOutcome, planIntent, thresholdTarget, relationTo, thresholdReading,
     weekBalance, periodIndices, activityLocalDate, monthBounds, prevMonth, monday, isClosed,
-    indicatorMonth, seriesMonth, objectiveStatus,
+    indicatorMonth, seriesMonth, monthHistory, objectiveStatus,
     buildSessionReport, buildWeekReport, buildMonthReport, buildBlockReport, buildSeasonReport,
     athleteView, athleteTexts, reportKey, fingerprint, stableStringify, pace, minutes, dayLabel, monthLabel, addDays,
   };

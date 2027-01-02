@@ -10,7 +10,9 @@
   const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
   const MONTHS_LONG = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const d = x => { const s = String(x || '').slice(0, 10); return s ? `${Number(s.slice(8, 10))} ${MONTHS[Number(s.slice(5, 7)) - 1]}` : ''; };
-  const state = { data: null, loading: null, error: null, type: 'session', selected: {} };
+  const state = { data: null, loading: null, error: null, type: 'session', selected: {}, hist: { series: null, months: 6, data: null, error: null } };
+  const SERIES_LABEL = { LT1: 'LT1', LT2: 'LT2', VT1: 'VT1', VT2: 'VT2', FTP: 'FTP', EFFICIENCY_HR: 'Ritmo a pulso fijo', THRESHOLD_ESTIMATE: 'Umbral estimado (modelo)' };
+  const FAMILY_NOTE = { prueba: 'Pruebas de umbral: solo se unen las hechas con el mismo método y protocolo.', eficiencia: 'Eficiencia: ritmo en rodajes similares a un pulso fijo. No mide tus umbrales.', estimacion: 'Estimación del modelo de campo con tus carreras. No es una prueba de lactato.' };
 
   async function load(force = false) {
     if (state.data && !force) return state.data;
@@ -54,7 +56,7 @@
     // Orden: 20 segundos (titular, cifras, idea) y después el detalle.
     const main = (r.sections || []).filter(s => ['realizado', 'trabajado', 'objetivos', 'hitos', 'hecho'].includes(s.id) || s.kind);
     const rest = (r.sections || []).filter(s => !main.includes(s));
-    const history = r.type === 'month' && r.history ? `<p class="rp-small">Historial de ${r.history.available.join(', ')} meses: se mostrará con cada cierre mensual publicado.</p>` : '';
+    const history = r.type === 'month' && r.history ? `<section class="rp-card rp-history" id="rpHistory" data-discipline="${esc(r.discipline || 'run')}" data-series="${esc((r.history.series || r.history.indicators || []).join(','))}"><h2>Tu historial</h2><p class="rp-small">Cargando…</p></section>` : '';
     return `${hero(r)}
       ${r.idea && !(r.sections || []).some(s => s.learn && s.text === r.idea) ? `<section class="rp-card rp-learn"><h2>Qué te llevas</h2><p>${esc(r.idea)}</p></section>` : ''}
       ${main.map(section).join('')}
@@ -62,6 +64,36 @@
       ${details(r)}${history}
       ${r.share && r.share.available ? `<p class="rp-small">Para compartir verás una vista previa. No incluye ubicaciones, notas ni datos de salud.</p>` : ''}
       <p class="rp-foot">Preparado con datos de RunFlow y revisado por tu entrenador${r.published_at ? ` · publicado el ${d(r.published_at)}` : ''}. Este informe no cambia tu plan ni tus zonas.</p>`;
+  }
+
+  // ---------- Historial de 3, 6 y 12 meses (solo cierres publicados) ----------
+  async function loadHistory(box) {
+    const series = (box.dataset.series || 'LT2').split(',').filter(Boolean);
+    if (!state.hist.series || !series.includes(state.hist.series)) state.hist.series = series.includes('LT2') ? 'LT2' : series[0];
+    const qs = new URLSearchParams({ discipline: box.dataset.discipline || 'run', series: state.hist.series, months: String(state.hist.months) });
+    paintHistory(box, series, null);
+    try {
+      const r = await fetch(`/api/athlete/reports/history?${qs}`, { credentials: 'same-origin', cache: 'no-store' });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.error || `Error ${r.status}`);
+      state.hist.data = b; state.hist.error = null;
+    } catch (e) { state.hist.data = null; state.hist.error = navigator.onLine === false ? 'Sin conexión.' : e.message; }
+    if (box.isConnected) paintHistory(box, series, state.hist.data);
+  }
+  function paintHistory(box, series, h) {
+    const mLabel = m => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`;
+    const controls = `<div class="rp-hist-ctl"><label class="rp-k" for="rpHistSeries">Dato</label><select id="rpHistSeries" class="rp-select">${series.map(x => `<option value="${esc(x)}" ${x === state.hist.series ? 'selected' : ''}>${esc(SERIES_LABEL[x] || x)}</option>`).join('')}</select>
+      <div class="rp-nav rp-hist-months" role="group" aria-label="Meses">${[3, 6, 12].map(n => `<button type="button" data-rp-months="${n}" aria-pressed="${n === state.hist.months}">${n} meses</button>`).join('')}</div></div>`;
+    if (!h) { box.innerHTML = `<h2>Tu historial</h2>${controls}<p class="rp-small">${state.hist.error ? `${esc(state.hist.error)} <button type="button" class="mv-btn pale" data-rp-hist-retry>Reintentar</button>` : 'Cargando…'}</p>`; return; }
+    const vals = h.points.filter(p => p.state === 'dato').map(p => p.value);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    // Barra: en ritmo, más corta = más lento; en potencia, más larga = más vatios. Sin dato: hueco visible.
+    const width = p => (vals.length < 2 || hi === lo ? 70 : p.unit === 'w' ? 40 + 60 * (p.value - lo) / (hi - lo) : 40 + 60 * (hi - p.value) / (hi - lo));
+    const rows = h.points.map(p => `<div class="rp-hist-row${p.state !== 'dato' ? ' gap' : ''}${p.break ? ' brk' : ''}"><span class="rp-hist-m">${esc(mLabel(p.month))}</span>
+      ${p.state === 'dato' ? `<span class="rp-hist-bar"><i style="width:${Math.round(width(p))}%"></i></span><b>${esc(p.label)}</b>` : `<span class="rp-hist-gap">${esc(p.text)}</span>`}
+      ${p.break ? `<small class="rp-hist-note">${esc(p.break_text)}</small>` : p.delta !== undefined && p.delta !== null ? `<small class="rp-hist-note">${p.delta === 0 ? 'Igual que' : p.unit === 'w' ? `${Math.abs(p.delta)} W ${p.delta > 0 ? 'más' : 'menos'} que` : `${Math.abs(p.delta)} s/km ${p.delta > 0 ? 'más rápido' : 'más lento'} que`} ${esc(mLabel(p.since))}${p.method ? ` · ${esc(p.method)}` : ''}</small>` : p.method ? `<small class="rp-hist-note">${esc(p.method)}${p.protocol ? ` · ${esc(p.protocol)}` : ''}</small>` : ''}</div>`).join('');
+    box.innerHTML = `<h2>Tu historial</h2>${controls}<p class="rp-small">${esc(FAMILY_NOTE[h.family] || '')}</p><div class="rp-hist" aria-live="polite">${rows}</div>
+      <p class="rp-small">Solo aparecen los meses que tu entrenador ha publicado. Un mes sin dato queda en blanco: no se rellena.</p>`;
   }
 
   // ---------- Vista ----------
@@ -78,6 +110,7 @@
         ${list.length > 1 ? `<label class="rp-k" for="rpPick">Elige ${typeLabel(state.type).toLowerCase()}</label><select id="rpPick" class="rp-select">${list.map(r => `<option value="${esc(r.id)}" ${sel && r.id === sel.id ? 'selected' : ''}>${esc(periodLabel(r))}</option>`).join('')}</select>` : ''}
         <div id="rpBody" aria-live="polite">${sel ? reportHtml(sel) : `<section class="rp-card"><p>Todavía no tienes informes de ${typeLabel(state.type).toLowerCase()} publicados. Aparecerán aquí cuando tu entrenador los revise.</p></section>`}</div>`;
       if (sel) markRead(sel.id);
+      const hb = q('#rpHistory', host); if (hb) loadHistory(hb);
     };
     paint();
     await load();
@@ -152,16 +185,18 @@
     return true;
   }
   document.addEventListener('click', e => {
+    const hm = e.target.closest('[data-rp-months],[data-rp-hist-retry]');
+    if (hm) { if (hm.dataset.rpMonths) state.hist.months = Number(hm.dataset.rpMonths); const hb = q('#rpHistory'); if (hb) loadHistory(hb).then(() => q(`[data-rp-months="${state.hist.months}"]`)?.focus({ preventScroll: true })); return; }
     const t = e.target.closest('[data-rp-type],[data-rp-open],[data-rp-retry]'); if (!t) return;
     if (t.dataset.rpType) { state.type = t.dataset.rpType; render().then(() => q(`[data-rp-type="${state.type}"]`)?.focus({ preventScroll: true })); return; }
     if (t.dataset.rpOpen) { open(t.dataset.rpOpen, t.dataset.rpId || null); return; }
     if ('rpRetry' in t.dataset) { state.data = null; render(); }
   });
-  document.addEventListener('change', e => { if (e.target.id === 'rpPick') { state.selected[state.type] = e.target.value; render().then(() => q('#rpPick')?.focus({ preventScroll: true })); } });
+  document.addEventListener('change', e => { if (e.target.id === 'rpHistSeries') { state.hist.series = e.target.value; const hb = q('#rpHistory'); if (hb) loadHistory(hb).then(() => q('#rpHistSeries')?.focus({ preventScroll: true })); return; } if (e.target.id === 'rpPick') { state.selected[state.type] = e.target.value; render().then(() => q('#rpPick')?.focus({ preventScroll: true })); } });
   window.addEventListener('popstate', e => { if (e.state?.mv === 'reports') setTimeout(render, 0); });
   window.addEventListener('online', () => { if (state.error) { state.data = null; load().then(() => { injectToday(); injectEvolution(); }); } });
   let tries = 0;
   const boot = () => { if (!install() && ++tries < 40) setTimeout(boot, 250); };
   boot();
-  window.RunflowReportsUI = { render, open, load, state };
+  window.RunflowReportsUI = { render, open, load, state, loadHistory };
 })();

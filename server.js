@@ -552,6 +552,12 @@ function trainingReportsApi() {
         return { seasons, mesocycles };
       },
       ensureCoachAccess: (session, athleteId) => ensureCoachAccess(session, athleteId),
+      // Cierre programado: todos los deportistas con entrenador (RUNFLOW_REPORTS_SCHEDULE=on; apagado por defecto).
+      allAthleteIds: async () => {
+        if (DEMO_MODE) return [...new Set((demo.coach_athletes || []).map(x => x.athlete_id))];
+        return [...new Set((await prodRows('coach_athletes', 'select=athlete_id')).map(x => x.athlete_id))];
+      },
+      localHour: () => localHourInTimeZone(),
       coachAthleteIds: async session => {
         if (DEMO_MODE) return demo.coach_athletes.filter(x => x.coach_user_id === session.user.id).map(x => x.athlete_id);
         return (await prodRows('coach_athletes', `coach_user_id=eq.${encodeURIComponent(session.user.id)}&select=athlete_id`)).map(x => x.athlete_id);
@@ -6368,7 +6374,7 @@ async function api(req, res, url) {
   }
 
   // Informes de entrenamiento: bandeja del entrenador, registro de umbrales y vista publicada del atleta.
-  if (pathname.startsWith('/api/coach/reports') || /^\/api\/coach\/athletes\/[^/]+\/threshold-observations/.test(pathname)) {
+  if (pathname.startsWith('/api/coach/reports') || /^\/api\/coach\/athletes\/[^/]+\/(threshold-observations|report-history)/.test(pathname)) {
     requireRole(session, 'coach');
     const handled = await trainingReportsApi().handleCoach(session, pathname, method, url, readJson, req);
     if (handled) return sendJson(res, handled.status, handled.body);
@@ -6382,6 +6388,11 @@ async function api(req, res, url) {
   if (pathname.startsWith('/api/athlete/')) {
     requireRole(session, 'athlete');
     const handled = await athleteExperienceApi().handle(session, pathname, method, url, readJson, req);
+    // Reflexión ampliada enviada después de la valoración: actualiza el borrador del informe (misma clave, sin duplicar).
+    if (handled && pathname === '/api/athlete/session-reflection' && method === 'POST' && handled.status === 200) {
+      const saved = handled.body && handled.body.reflection;
+      if (saved && (saved.workout_id || saved.activity_id)) setImmediate(() => trainingReportsApi().onSessionData(session.athlete_id, saved.workout_id ? { workout_id: saved.workout_id } : { activity_id: saved.activity_id }).catch(() => {}));
+    }
     if (handled) return sendJson(res, handled.status, handled.body);
   }
 
@@ -6460,6 +6471,9 @@ validateRuntimeConfig();
 
 setTimeout(() => maybeRefreshDailyPerformance('startup'), 12000);
 setInterval(() => maybeRefreshDailyPerformance('timer'), 30 * 60 * 1000);
+// Cierres de informes (semana, mes por disciplina, mesociclo, temporada) como borradores. Solo con
+// RUNFLOW_REPORTS_SCHEDULE=on y RUNFLOW_REPORTS distinto de off. Nunca publica.
+setInterval(() => { trainingReportsApi().tick().catch(error => console.warn(`[informes] cierre programado: ${error.message}`)); }, 30 * 60 * 1000).unref?.();
 
 // Render (plan gratis) apaga el servidor tras 15 min sin visitas. El servidor se visita
 // a sí mismo cada 10 min por su dirección pública para que el Coach abra al momento.

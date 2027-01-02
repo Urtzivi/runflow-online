@@ -110,6 +110,7 @@
         ${list('Método', a.method, '—')}
         ${list('Qué revisar', a.review_criteria, '—')}
         ${r.threshold && r.threshold.references_used && r.threshold.references_used.length ? list('Referencias de umbral aplicadas', r.threshold.references_used.map(x => `${x.indicator} ${x.value} ${x.unit} · ${x.method || 'método sin indicar'} · ${d(x.date)}`), '') : ''}
+        ${r.type === 'month' ? `<div class="crp-box" id="crpHist" data-athlete="${esc(r.athlete_id)}" data-discipline="${esc(r.discipline || 'run')}"><h3>Historial publicado (12 meses)</h3><p class="crp-muted">Cargando…</p></div>` : ''}
         <div class="crp-box"><h3>Historial</h3><ul>${(r.events || []).map(e => `<li>${esc(EVENT[e.event] || e.event)} · ${esc(e.actor)} · ${esc(when(e.at))}</li>`).join('')}</ul>
           <p class="crp-muted">Revisiones: ${(r.revisions || []).map(x => `${x.revision} (${esc(REVIEW[x.review_status])}, ${esc(PUB[x.publication_status])})`).join(' · ')}</p></div>
       </div><div>
@@ -139,8 +140,17 @@
     if (!back) { back = document.createElement('div'); back.id = 'crpBack'; back.className = 'crp-back'; document.body.appendChild(back); back.addEventListener('click', e => { if (e.target === back) close(); }); }
     back.hidden = false;
     back.innerHTML = '<div class="crp-modal"><p>Cargando…</p></div>';
-    try { st.open = (await api(`/api/coach/reports/${encodeURIComponent(id)}`)).report; back.innerHTML = detailHtml(st.open); back.querySelector('[data-crp-close]').focus(); }
+    try { st.open = (await api(`/api/coach/reports/${encodeURIComponent(id)}`)).report; back.innerHTML = detailHtml(st.open); back.querySelector('[data-crp-close]').focus(); coachHistory(); }
     catch (error) { back.innerHTML = `<div class="crp-modal"><p class="crp-err">${esc(error.message)}</p><button type="button" class="crp-btn" data-crp-close>Cerrar</button></div>`; }
+  }
+  // Lo mismo que verá el deportista en «Tu historial»: cierres publicados, por serie y sin rellenar huecos.
+  async function coachHistory() {
+    const box = q('#crpHist'); if (!box) return;
+    const series = ((st.open.athlete_preview && st.open.athlete_preview.history && st.open.athlete_preview.history.series) || ['LT1', 'LT2', 'EFFICIENCY_HR', 'THRESHOLD_ESTIMATE']);
+    try {
+      const all = await Promise.all(series.map(x => api(`/api/coach/athletes/${encodeURIComponent(box.dataset.athlete)}/report-history?discipline=${encodeURIComponent(box.dataset.discipline)}&series=${encodeURIComponent(x)}&months=12`)));
+      box.innerHTML = `<h3>Historial publicado (12 meses)</h3>${all.map(h => `<p><b>${esc(h.label)}</b> · ${h.points.filter(p => p.state === 'dato').length} de 12 meses con dato</p><ul>${h.points.filter(p => p.state === 'dato' || p.state === 'sin_dato').map(p => `<li>${esc(p.month)}: ${esc(p.state === 'dato' ? `${p.label}${p.method ? ` · ${p.method}` : ''}${p.break ? ` · ${p.break_text}` : ''}` : p.text)}</li>`).join('') || '<li>Sin cierres publicados.</li>'}</ul>`).join('')}`;
+    } catch (error) { box.innerHTML = `<h3>Historial publicado</h3><p class="crp-err">${esc(error.message)}</p>`; }
   }
   function close() { const b = q('#crpBack'); if (b) { b.hidden = true; b.innerHTML = ''; } st.open = null; refresh(true); }
   async function act(action) {

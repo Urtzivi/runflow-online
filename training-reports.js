@@ -17,6 +17,7 @@
 //   RUNFLOW_REPORTS          off | draft | on. Por defecto: off en producción, on en demostración.
 //   RUNFLOW_REPORTS_PUBLISH  on para permitir publicar (además de RUNFLOW_REPORTS=on). Por defecto off en producción.
 //   RUNFLOW_REPORTS_PILOT    ids de atleta o correos separados por comas con publicación permitida. Vacío en producción = nadie.
+//   RUNFLOW_REPORTS_SCHEDULE on para preparar borradores de cierre cada día (RUNFLOW_REPORTS_SCHEDULE_HOUR, 4 por defecto). Por defecto off.
 // Persistencia: docs/migrations/2027-01-02-training-reports.sql (sin aplicar). Sin migración → 503 pending_migration.
 const crypto = require('crypto');
 const R = require('./public/js/training-reports-model.js');
@@ -36,7 +37,8 @@ function reportsConfig(env, DEMO_MODE) {
   const mode = String(env.RUNFLOW_REPORTS || (DEMO_MODE ? 'on' : 'off')).toLowerCase();
   const publish = String(env.RUNFLOW_REPORTS_PUBLISH || (DEMO_MODE ? 'on' : 'off')).toLowerCase() === 'on';
   const pilot = String(env.RUNFLOW_REPORTS_PILOT || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-  return { mode: ['off', 'draft', 'on'].includes(mode) ? mode : 'off', publish, pilot, demo: Boolean(DEMO_MODE) };
+  const schedule = String(env.RUNFLOW_REPORTS_SCHEDULE || 'off').toLowerCase() === 'on'; // apagado por defecto en todos los entornos
+  return { mode: ['off', 'draft', 'on'].includes(mode) ? mode : 'off', publish, pilot, schedule, demo: Boolean(DEMO_MODE) };
 }
 
 function createTrainingReports(ctx) {
@@ -188,7 +190,8 @@ function createTrainingReports(ctx) {
       workout = week && (week.workouts || []).find(w => String(w.id) === String(workout_id));
       if (!workout) throw bad('No se encuentra la sesión en su semana publicada.', 404);
     }
-    const raw = await rawActivities(athleteId, date ? R.addDays(date, -1) : R.addDays(today, -60), date ? R.addDays(date, 1) : today);
+    // Una semana a cada lado: la sesión pudo hacerse antes o después del día previsto (se enlaza por workout_id).
+    const raw = await rawActivities(athleteId, date ? R.addDays(date, -7) : R.addDays(today, -60), date ? R.addDays(date, 7) : today);
     let acts;
     if (workout) acts = raw.filter(a => String(a.workout_id || '') === String(workout.id));
     else {
@@ -248,11 +251,14 @@ function createTrainingReports(ctx) {
     const m = R.monthBounds(month), p = R.monthBounds(R.prevMonth(month));
     const today = localDate();
     const cutoffM = m.end < today ? m.end : today;
-    const acts = await rawActivities(athleteId, R.addDays(p.end, -200), cutoffM);
-    const a = formAt(acts, p.end), b = formAt(acts, cutoffM);
+    const all = await rawActivities(athleteId, R.addDays(p.end, -200), cutoffM);
+    // Cada disciplina con lo suyo: el modelo de campo (eficiencia y umbral estimado) es de carrera en llano, así que
+    // no entra en los informes de bicicleta ni de trail.
+    const acts = all.filter(x => R.disciplineOf(x.sport, x.name) === discipline);
+    const a = discipline === 'run' ? formAt(acts, p.end) : {}, b = discipline === 'run' ? formAt(acts, cutoffM) : {};
     const observations = await store.observations(athleteId).catch(error => { if (error.status === 503) return []; throw error; });
-    const inMonth = acts.filter(x => { const d = R.activityLocalDate(x); return d >= m.start && d <= m.end; }).length;
-    return { athlete: await athleteOf(athleteId), month, discipline, observations, efficiency: [a.eff, b.eff].filter(Boolean), estimates: [a.est, b.est].filter(Boolean), activities_in_month: inMonth, cutoff: stamp() };
+    const monthActs = acts.filter(x => { const d = R.activityLocalDate(x); return d >= m.start && d <= m.end; });
+    return { athlete: await athleteOf(athleteId), month, discipline, observations, efficiency: [a.eff, b.eff].filter(Boolean), estimates: [a.est, b.est].filter(Boolean), activities_in_month: monthActs.length, activity_ids: monthActs.map(x => String(x.intervals_activity_id || x.id)).sort(), cutoff: stamp() };
   }
 
   async function blockInput(athleteId, blockId) {
@@ -482,18 +488,67 @@ function createTrainingReports(ctx) {
     try { return await generate(athleteId, 'session', workout_id ? { workout_id } : { activity_id }, 'sistema'); }
     catch (error) { if (error.status !== 409 && error.status !== 404) console.warn(`[informes] sesión ${workout_id || activity_id}: ${error.message}`); return null; }
   }
+  // Disciplinas con informe mensual propio: las que tienen actividad o una medición ese mes (carrera, trail, bici).
+  // Cada una se cierra por separado: los rodajes de carrera no entran en el informe de bici ni en el de trail.
+  async function monthDisciplines(athleteId, month) {
+    const m = R.monthBounds(month);
+    const acts = await rawActivities(athleteId, m.start, m.end).catch(() => []);
+    const obs = await store.observations(athleteId).catch(() => []);
+    const set = new Set();
+    for (const a of acts) { const d = R.disciplineOf(a.sport, a.name); if (['run', 'trail', 'ride'].includes(d)) set.add(d); }
+    for (const o of obs) if (['run', 'trail', 'ride'].includes(o.discipline) && String(o.effective_date).slice(0, 10) >= m.start && String(o.effective_date).slice(0, 10) <= m.end) set.add(o.discipline);
+    return ['run', 'trail', 'ride'].filter(d => set.has(d));
+  }
+  // Cierres de periodo: semana anterior, mes anterior por disciplina, mesociclos y temporadas terminados en los últimos
+  // 35 días. Idempotente (misma clave y huella = «unchanged»); los datos tardíos actualizan el borrador o abren una
+  // revisión nueva si ya estaba aprobado. Nunca publica.
   async function closePeriods(athleteId, today = localDate(), actor = 'sistema') {
     if (cfg().mode === 'off') return [];
     const out = [];
     const tryGen = async (type, ref) => { try { out.push({ type, ref, ...(await generate(athleteId, type, ref, actor)) }); } catch (error) { out.push({ type, ref, error: error.message, status: error.status || 500 }); } };
     await tryGen('week', { week_start: R.addDays(R.monday(today), -7) });
     const lastMonth = R.prevMonth(today.slice(0, 7));
-    await tryGen('month', { month: lastMonth, discipline: 'run' });
+    for (const discipline of await monthDisciplines(athleteId, lastMonth)) await tryGen('month', { month: lastMonth, discipline });
     const periods = await periodsFor(athleteId).catch(() => ({ seasons: [], mesocycles: [] }));
     for (const p of periods.mesocycles || []) if (p.end_date < today && p.end_date >= R.addDays(today, -35)) await tryGen('block', { block_id: p.id });
     for (const x of periods.seasons || []) if (x.end_date < today && x.end_date >= R.addDays(today, -35)) await tryGen('season', { season_id: x.id });
-    return out.map(x => ({ type: x.type, ref: x.ref, action: x.action || null, id: x.row ? x.row.id : null, error: x.error || null }));
+    // 409/404 (semana sin publicar, periodo inexistente) no son fallos que reintentar.
+    return out.map(x => ({ type: x.type, ref: x.ref, action: x.action || null, id: x.row ? x.row.id : null, error: x.error || null, retry: Boolean(x.error) && ![404, 409].includes(x.status) }));
   }
+
+  // Cierre programado (RUNFLOW_REPORTS_SCHEDULE=on; apagado por defecto en producción y en demostración). No hay otro
+  // programador de informes: el servidor llama a tick() cada 30 minutos, como el refresco diario de rendimiento. Una
+  // pasada al día a partir de la hora indicada; si algo falla, se reintenta en la siguiente pasada sin duplicar.
+  const schedule = { lastDone: null, running: null, lastRun: null };
+  const scheduleOn = () => String(env.RUNFLOW_REPORTS_SCHEDULE || 'off').toLowerCase() === 'on';
+  async function scheduledClose({ today = localDate(), actor = 'cierre-programado' } = {}) {
+    if (cfg().mode === 'off') return { skipped: 'RUNFLOW_REPORTS=off', results: [] };
+    if (schedule.running) return schedule.running; // dos disparos a la vez comparten la misma pasada
+    schedule.running = (async () => {
+      const ids = ctx.allAthleteIds ? await ctx.allAthleteIds() : [];
+      const results = [];
+      for (const id of ids) for (const r of await closePeriods(id, today, actor)) results.push({ athlete_id: id, ...r });
+      const retry = results.filter(r => r.retry);
+      if (!retry.length) schedule.lastDone = today;
+      schedule.lastRun = { today, at: stamp(), created: results.filter(r => r.action === 'created').length, updated: results.filter(r => ['updated', 'new_revision'].includes(r.action)).length, unchanged: results.filter(r => r.action === 'unchanged').length, failed: retry.length };
+      return { today, results, retry: retry.length };
+    })();
+    try { return await schedule.running; } finally { schedule.running = null; }
+  }
+  async function tick(hour = null) {
+    if (!scheduleOn() || cfg().mode === 'off') return null;
+    const today = localDate();
+    const h = hour === null ? Number((ctx.localHour ? ctx.localHour() : new Date().getHours())) : hour;
+    if (schedule.lastDone === today || h < Number(env.RUNFLOW_REPORTS_SCHEDULE_HOUR || 4)) return null;
+    return scheduledClose({ today });
+  }
+
+  // Historial mensual navegable (3, 6 o 12 meses) con los cierres PUBLICADOS de un atleta, disciplina y serie.
+  async function monthHistory(athleteId, { discipline = 'run', series = 'LT2', months = 6, until = null } = {}) {
+    const rows = await store.list({ fn: r => r.athlete_id === athleteId && r.type === 'month' && r.publication_status === 'published', query: `athlete_id=eq.${enc(athleteId)}&type=eq.month&publication_status=eq.published` });
+    return R.monthHistory(rows.map(r => ({ period_start: r.period_start, discipline: r.discipline, revision: r.revision, report: r.report, published_at: r.published_at })), { discipline, series, months: Number(months), until: until || R.prevMonth(localDate().slice(0, 7)) });
+  }
+  const historyQuery = url => ({ discipline: ['run', 'trail', 'ride'].includes(url.searchParams.get('discipline')) ? url.searchParams.get('discipline') : 'run', series: text(url.searchParams.get('series'), 30) || 'LT2', months: [3, 6, 12].includes(Number(url.searchParams.get('months'))) ? Number(url.searchParams.get('months')) : 6 });
 
   // =====================================================================
   // Rutas
@@ -541,6 +596,12 @@ function createTrainingReports(ctx) {
       const saved = act[2] === 'edit' ? await edit(row, body || {}, actorOf(session)) : await transition(row, act[2], actorOf(session), body || {});
       return { status: 200, body: { report: await coachDetail(saved) } };
     }
+    const hist = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/report-history$/);
+    if (hist && method === 'GET') {
+      const athleteId = decodeURIComponent(hist[1]);
+      await ensureCoachAccess(session, athleteId);
+      return { status: 200, body: await monthHistory(athleteId, historyQuery(url)) };
+    }
     const obs = pathname.match(/^\/api\/coach\/athletes\/([^/]+)\/threshold-observations$/);
     if (obs) {
       const athleteId = decodeURIComponent(obs[1]);
@@ -561,6 +622,10 @@ function createTrainingReports(ctx) {
     const id = session.athlete_id;
     if (!id) throw bad('Tu usuario todavía no está vinculado a una ficha de deportista.', 409);
     if (pathname === '/api/athlete/reports' && method === 'GET') return { status: 200, body: await athleteReports(id) };
+    if (pathname === '/api/athlete/reports/history' && method === 'GET') {
+      if (cfg().mode !== 'on') return { status: 200, body: { enabled: false, points: [] } };
+      return { status: 200, body: { enabled: true, ...(await monthHistory(id, historyQuery(url))) } };
+    }
     const one = pathname.match(/^\/api\/athlete\/reports\/([^/]+)$/);
     if (one && method === 'GET') {
       if (cfg().mode !== 'on') throw bad('Informe no disponible.', 404);
@@ -578,7 +643,7 @@ function createTrainingReports(ctx) {
     return undefined;
   }
 
-  return { handleCoach, handleAthlete, generate, edit, transition, publish, closePeriods, onSessionData, athleteReports, coachDetail, coachSummary, addObservation, acceptObservation, rejectObservation, store, config: cfg, publishAllowed, sessionInput, monthInput, weekInput, buildFor };
+  return { handleCoach, handleAthlete, generate, edit, transition, publish, closePeriods, monthDisciplines, scheduledClose, tick, schedule, monthHistory, onSessionData, athleteReports, coachDetail, coachSummary, addObservation, acceptObservation, rejectObservation, store, config: cfg, publishAllowed, sessionInput, monthInput, weekInput, buildFor };
 }
 
 module.exports = { createTrainingReports, reportsConfig, pendingMigration, REFLECTION_COLUMNS };

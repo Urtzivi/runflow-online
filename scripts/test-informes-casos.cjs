@@ -72,8 +72,11 @@ const ADAPT = {
     const card = k => rpt.metrics.cards.find(c => c.indicator === k);
     return { LT1_ganancia_s_km: card('LT1').comparison.delta, LT2_ganancia_s_km: card('LT2').comparison.delta, actualizar_zonas: rpt.updates_references };
   },
+  // Contrato 1.1 (revisión del PR 204, caso 06): una variación de eficiencia o de estimación solo se compara si el
+  // cierre nuevo incluye alguna sesión que no estaba en el anterior. El paquete no da la lista de sesiones: el caso
+  // describe meses distintos con rodajes propios, así que cada cierre lleva sus propios identificadores.
   M02: i => {
-    const series = [{ date: '2026-11-28', ref_hr: i.fc[0], pace_s_km: i.ritmo[0] }, { date: '2026-12-28', ref_hr: i.fc[1], pace_s_km: i.ritmo[1] }];
+    const series = [{ date: '2026-11-28', ref_hr: i.fc[0], pace_s_km: i.ritmo[0], runs: ['nov-1', 'nov-2'] }, { date: '2026-12-28', ref_hr: i.fc[1], pace_s_km: i.ritmo[1], runs: ['dic-1', 'dic-2'] }];
     const prior = [obs('LT1', 306, '2026-11-27'), obs('LT2', 256, '2026-11-27')]; // referencias antiguas, sin pruebas nuevas
     const rpt = R.buildMonthReport({ athlete: { id: 'x' }, month: '2026-12', observations: [...prior, ...i.evaluaciones_nuevas], efficiency: series });
     const card = k => rpt.metrics.cards.find(c => c.indicator === k);
@@ -84,7 +87,7 @@ const ADAPT = {
     return { comparables: out.comparable, delta: out.delta };
   },
   M04: i => {
-    const out = R.seriesMonth([{ date: '2026-11-28', ref_hr: i.fc[0], pace_s_km: i.ritmo[0] }, { date: '2026-12-28', ref_hr: i.fc[1], pace_s_km: i.ritmo[1] }], { month: '2026-12', indicator: 'EFFICIENCY_HR' });
+    const out = R.seriesMonth([{ date: '2026-11-28', ref_hr: i.fc[0], pace_s_km: i.ritmo[0], runs: ['nov-1', 'nov-2'] }, { date: '2026-12-28', ref_hr: i.fc[1], pace_s_km: i.ritmo[1], runs: ['dic-1', 'dic-2'] }], { month: '2026-12', indicator: 'EFFICIENCY_HR' });
     return { delta_eficiencia: out.gain_s_km };
   },
   M05: i => {
