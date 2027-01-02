@@ -507,6 +507,60 @@ function athleteExperienceApi() {
   return athleteExperience;
 }
 
+// Informes de entrenamiento (ene 2027): sesión, semana, mes, mesociclo y temporada en borrador para el entrenador.
+// Apagado por defecto en producción (RUNFLOW_REPORTS). Ver training-reports.js y docs/INFORMES_ENTRENAMIENTO.md.
+let trainingReports = null;
+function trainingReportsApi() {
+  if (!trainingReports) {
+    trainingReports = require('./training-reports.js').createTrainingReports({
+      DEMO_MODE, getDemo: () => demo, saveDemo, prodRows,
+      localDate: () => localDateInTimeZone(),
+      listCalendarWeeks: (athleteId, from, to) => listCalendarWeeks(athleteId, from, to, false),
+      // Con raw_summary (vueltas, referencias del reloj): en demostración se leen del estado sin recortar.
+      rawActivities: async (athleteId, from, to) => (DEMO_MODE
+        ? (demo.activities || []).filter(a => a.athlete_id === athleteId && String(a.activity_date).slice(0, 10) >= from && String(a.activity_date).slice(0, 10) <= to).map(a => JSON.parse(JSON.stringify(a)))
+        : listStoredActivities(athleteId, from, to)),
+      findWorkout: async (athleteId, workoutId) => {
+        if (DEMO_MODE) {
+          const a = demo.athletes.find(x => x.id === athleteId);
+          const weeks = a ? [a.week, ...(a.microcycles || [])].filter(Boolean) : [];
+          return weeks.flatMap(w => w.workouts || []).find(w => String(w.id) === String(workoutId)) || null;
+        }
+        return (await prodRows('workouts', `athlete_id=eq.${encodeURIComponent(athleteId)}&id=eq.${encodeURIComponent(workoutId)}&select=id,workout_date&limit=1`))[0] || null;
+      },
+      athleteZones: async athleteId => {
+        if (DEMO_MODE) return (demo.athletes.find(x => x.id === athleteId) || {}).zones || {};
+        const rows = await prodRows('training_zones', `athlete_id=eq.${encodeURIComponent(athleteId)}&select=*&order=kind.asc,zone_order.asc`);
+        return { hr: rows.filter(z => z.kind === 'hr'), pace: rows.filter(z => z.kind === 'pace') };
+      },
+      athleteInfo: async athleteId => {
+        const minorOf = birth => { const d = /^\d{4}-\d{2}-\d{2}/.test(String(birth || '')) ? String(birth).slice(0, 10) : null; if (!d) return null; return addDays(d, 365 * 18 + 4) > localDateInTimeZone(); };
+        if (DEMO_MODE) { const a = demo.athletes.find(x => x.id === athleteId) || {}; return { email: a.email || null, minor: a.profile?.minor ?? minorOf(a.profile?.birth_date) }; }
+        const [a, p] = await Promise.all([
+          prodRows('athletes', `id=eq.${encodeURIComponent(athleteId)}&select=email&limit=1`).catch(() => []),
+          prodRows('athlete_profiles', `athlete_id=eq.${encodeURIComponent(athleteId)}&select=birth_date&limit=1`).catch(() => []),
+        ]);
+        return { email: a[0]?.email || null, minor: minorOf(p[0]?.birth_date) };
+      },
+      journey: athleteId => athleteExperienceApi().journey(athleteId),
+      // Temporadas y mesociclos con sus fechas, objetivos y criterios (también los ya cerrados).
+      periodsFor: async athleteId => {
+        if (DEMO_MODE) { const a = demo.athletes.find(x => x.id === athleteId) || {}; return { seasons: a.seasons || [], mesocycles: a.mesocycles || [] }; }
+        const seasons = await prodRows('seasons', `athlete_id=eq.${encodeURIComponent(athleteId)}&select=id,name,start_date,end_date,status,season_objective&order=start_date.desc&limit=10`);
+        const macros = seasons.length ? await prodRows('macrocycles', `athlete_id=eq.${encodeURIComponent(athleteId)}&season_id=in.(${seasons.map(x => encodeURIComponent(x.id)).join(',')})&select=id`) : [];
+        const mesocycles = macros.length ? await prodRows('mesocycles', `macrocycle_id=in.(${macros.map(m => encodeURIComponent(m.id)).join(',')})&select=id,macrocycle_id,name,start_date,end_date,duration_weeks,primary_adaptation,success_criteria&order=start_date.asc`) : [];
+        return { seasons, mesocycles };
+      },
+      ensureCoachAccess: (session, athleteId) => ensureCoachAccess(session, athleteId),
+      coachAthleteIds: async session => {
+        if (DEMO_MODE) return demo.coach_athletes.filter(x => x.coach_user_id === session.user.id).map(x => x.athlete_id);
+        return (await prodRows('coach_athletes', `coach_user_id=eq.${encodeURIComponent(session.user.id)}&select=athlete_id`)).map(x => x.athlete_id);
+      },
+    });
+  }
+  return trainingReports;
+}
+
 async function supabaseFetch(endpoint, options = {}, key = SUPABASE_SERVICE_ROLE_KEY) {
   if (!SUPABASE_URL || !key) throw Object.assign(new Error('Supabase no está configurado.'), { status: 503 });
   const response = await fetch(`${SUPABASE_URL}${endpoint}`, {
@@ -3828,7 +3882,17 @@ async function syncActivities(athleteId, oldest, newest) {
       method: 'POST', body: rows, prefer: 'resolution=merge-duplicates,return=minimal',
     });
   }
-  return listStoredActivities(athleteId, oldest, newest);
+  const stored = await listStoredActivities(athleteId, oldest, newest);
+  // Borradores de informe de las actividades recientes (solo con RUNFLOW_REPORTS activo; nunca publica nada).
+  if (trainingReportsApi().config().mode !== 'off') {
+    const recent = addDays(localDateInTimeZone(), -2);
+    setImmediate(async () => {
+      for (const a of stored.filter(x => String(x.activity_date).slice(0, 10) >= recent).slice(0, 10)) {
+        await trainingReportsApi().onSessionData(athleteId, a.workout_id ? { workout_id: a.workout_id } : { activity_id: a.intervals_activity_id }).catch(() => {});
+      }
+    });
+  }
+  return stored;
 }
 
 function percentile(values, p) {
@@ -6290,6 +6354,8 @@ async function api(req, res, url) {
     } else if (DEMO_MODE) { demo.manual_logs.push(log); saveDemo(); }
     else await prodRows('manual_session_logs', '', { method: 'POST', body: log });
     if (!DEMO_MODE) dailyPerformanceSnapshot(session.athlete_id, localDateInTimeZone()).catch(() => {});
+    // Informe de la sesión: se actualiza el borrador con la valoración (solo si RUNFLOW_REPORTS no está en off).
+    if (workoutId || externalActivityId) setImmediate(() => trainingReportsApi().onSessionData(session.athlete_id, workoutId ? { workout_id: workoutId } : { activity_id: externalActivityId }).catch(() => {}));
     return sendJson(res, existing ? 200 : 201, { log: publicFeedbackLog(log) });
   }
 
@@ -6299,6 +6365,18 @@ async function api(req, res, url) {
     const athleteId = decodeURIComponent(coachReflectionMatch[1]);
     await ensureCoachAccess(session, athleteId);
     return sendJson(res, 200, { reflections: await athleteExperienceApi().coachReflections(athleteId, url.searchParams.get('workout_ids')) });
+  }
+
+  // Informes de entrenamiento: bandeja del entrenador, registro de umbrales y vista publicada del atleta.
+  if (pathname.startsWith('/api/coach/reports') || /^\/api\/coach\/athletes\/[^/]+\/threshold-observations/.test(pathname)) {
+    requireRole(session, 'coach');
+    const handled = await trainingReportsApi().handleCoach(session, pathname, method, url, readJson, req);
+    if (handled) return sendJson(res, handled.status, handled.body);
+  }
+  if (pathname.startsWith('/api/athlete/reports') || pathname === '/api/athlete/report-notices/read') {
+    requireRole(session, 'athlete');
+    const handled = await trainingReportsApi().handleAthlete(session, pathname, method, url, readJson, req);
+    if (handled) return sendJson(res, handled.status, handled.body);
   }
 
   if (pathname.startsWith('/api/athlete/')) {

@@ -1,0 +1,23 @@
+[
+{"id":"S01","caso":"Tres bloques en asfalto. Ritmos medios en segundos por km. Sin muestras continuas.","entrada":{"previstas":3,"realizadas":3,"duracion_s":[480,480,480],"ritmos":[258,255,252],"rango_inclusivo":[254,258],"referencia":"LT2","banda_vinculada":true},"esperado":{"trabajo_s":1440,"dentro":2,"fuera":1,"dosis_pct":100,"segundos_en_zona":null,"mejora_fisiologica":null}},
+{"id":"S02","caso":"Plan B autorizado de tres series iguales completado","entrada":{"previstas_A":5,"previstas_B":3,"realizadas":3,"plan":"B","autorizado":true,"otras_condiciones_cumplidas":true},"esperado":{"instruccion":true,"dosis_original_pct":60,"estado":"adaptada"}},
+{"id":"S03","caso":"Bloques de longitud diferente. Solo se conoce el número completado","entrada":{"previstas_s":[120,300,480],"realizadas":2,"identidad_bloques":null},"esperado":{"dosis_tiempo_pct":null}},
+{"id":"S04","caso":"Sin test individual y sesión titulada umbral","entrada":{"titulo":"Umbral","referencias":[]},"esperado":{"intencion":"umbral","umbral_observado":null}},
+{"id":"S05","caso":"Solo LT2 conocido","entrada":{"ritmo_s_km":307,"LT2_s_km":256,"LT1_s_km":null},"esperado":{"por_debajo_LT2":true,"por_debajo_LT1":null}},
+{"id":"S06","caso":"Series cortas sin potencia ni ritmo fiables","entrada":{"trabajo_s":20,"pausa_s":20,"vueltas":12,"solo_fc_media":true},"esperado":{"trabajo_s":240,"pausas_s":240,"LT2_confirmado":false}},
+{"id":"S07","caso":"Fuerza sin GPS","entrada":{"deporte":"fuerza","piernas":4,"rpe":7},"esperado":{"umbral":"no_aplica","piernas":4}},
+{"id":"S08","caso":"Señal incompleta","entrada":{"total_s":1800,"clasificables_s":1200,"sin_senal_s":600},"esperado":{"clasificados_max_s":1200,"sin_clasificar_s":600}},
+{"id":"S09","caso":"Interrumpida según indicación de parar","entrada":{"plan":"stop","indicacion_confirmada":true,"realizada":"parcial"},"esperado":{"instruccion":true,"completa":false,"recuperar_pendiente":false}},
+{"id":"W01","caso":"Dos principales y tres opcionales","entrada":{"principales":2,"completas_principales":2,"opcionales":3,"completas_opcionales":1,"carga_opcional":21},"esperado":{"completas_sobre_principales":"2/2","carga_opcional_contada":21}},
+{"id":"W02","caso":"Sesión adaptada de mañana","entrada":{"fecha":"2026-12-16","hoy":"2026-12-15","adaptada":true,"ejecutada":false},"esperado":{"estado":"pendiente","completa":false}},
+{"id":"M01","caso":"Dos pruebas comparables, segundos por km","entrada":{"protocolo":["P1","P1"],"fechas":["2026-11-27","2026-12-28"],"LT1":[306,299],"LT2":[256,252]},"esperado":{"LT1_ganancia_s_km":7,"LT2_ganancia_s_km":4,"actualizar_zonas":false}},
+{"id":"M02","caso":"Mejora de eficiencia sin pruebas nuevas","entrada":{"fc":[135,135],"ritmo":[314,308],"evaluaciones_nuevas":[]},"esperado":{"ganancia_eficiencia_s_km":6,"delta_LT1":null,"delta_LT2":null}},
+{"id":"M03","caso":"Cambio de tipo de prueba","entrada":{"indicador":["VT2","LT2"],"ritmo":[255,250]},"esperado":{"comparables":false,"delta":null}},
+{"id":"M04","caso":"Cambio de pulso de referencia","entrada":{"fc":[130,140],"ritmo":[320,305]},"esperado":{"delta_eficiencia":null}},
+{"id":"M05","caso":"Referencia posterior a la sesión","entrada":{"sesion":"2026-12-15","LT2_por_fecha":{"2026-11-27":256,"2026-12-28":252}},"esperado":{"LT2_aplicable_s_km":256}},
+{"id":"M06","caso":"Dos meses de datos del modelo de campo","entrada":{"fuente":"form-metrics.threshold.estimate","ritmo":[259,256]},"esperado":{"ganancia_estimada_s_km":3,"delta_LT2_medido":null,"delta_LT1_medido":null}},
+{"id":"M07","caso":"Solo cambia el ajuste en el reloj","entrada":{"configuracion_s_km":[260,250],"pruebas":[],"nuevas_actividades":0},"esperado":{"mejora_confirmada":false,"nuevas_pruebas":0}},
+{"id":"M08","caso":"No mezclar ciclismo y carrera","entrada":{"deporte":"ciclismo","ftp_w":250,"referencias_carrera":{"LT2_ppm":158}},"esperado":{"LT2_ciclismo":null,"ftp_w":250}},
+{"id":"B01","caso":"Cuatro semanas cruzan dos meses","entrada":{"mes":"2026-12","inicio_bloque":"2026-11-23","fin_bloque":"2026-12-20","dias_actividad":["2026-11-25","2026-12-15","2026-12-29"]},"esperado":{"indices_bloque_base_cero":[0,1],"indices_mes_base_cero":[1,2]}},
+{"id":"B02","caso":"No hay medición del criterio de éxito","entrada":{"criterio":"Mejorar el ritmo en LT1","observaciones":[]},"esperado":{"estado":"evidencia_insuficiente"}}
+]

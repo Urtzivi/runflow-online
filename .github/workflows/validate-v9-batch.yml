@@ -150,6 +150,14 @@ jobs:
           node --check public/js/athlete-movil.js
           node --check public/js/athlete-movil-model.js
           node --test scripts/test-athlete-movil.cjs scripts/test-athlete-experience-api.cjs scripts/test-athlete-movil-review.cjs scripts/test-athlete-movil-pilot.cjs
+      - name: Informes de entrenamiento y umbrales
+        run: |
+          node --check training-reports.js
+          node --check public/js/training-reports-model.js
+          node --check public/js/athlete-reports.js
+          node --check public/js/coach-reports.js
+          node --check scripts/informes-revision-piloto.cjs
+          node --test scripts/test-informes-casos.cjs scripts/test-informes-servicio.cjs scripts/test-informes-piloto.cjs
       - name: Validate V9/V2 batch
         run: node scripts/validate-v9-batch.mjs
       - name: Check season calendar planner syntax

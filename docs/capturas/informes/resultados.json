@@ -1,0 +1,3507 @@
+{
+  "comprobaciones": [
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "month: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "month: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "month: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "block: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "block: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "block: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "season: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "season: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 0,
+      "check": "season: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "month: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "month: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "month: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "block: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "block: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 0,
+      "check": "block: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "month: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "month: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 0,
+      "check": "month: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "month: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "month: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 0,
+      "check": "month: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "session: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "session: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "session: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "week: sin aviso antes de aprobar, uno después",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "week: el atleta ve solo su versión publicada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 0,
+      "check": "week: sin nota privada",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "5"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Temporada: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "5"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Temporada: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "5"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Temporada: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "demo",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "4"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "sesión: 24 min de trabajo y 2 de 3 en el rango",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "mes: 7 s/km en LT1 y 4 s/km en LT2",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "4"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "sesión: 24 min de trabajo y 2 de 3 en el rango",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "mes: 7 s/km en LT1 y 4 s/km en LT2",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "4"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mesociclo: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "sesión: 24 min de trabajo y 2 de 3 en el rango",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "mes: 7 s/km en LT1 y 4 s/km en LT2",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "experimentado",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "mes sin prueba: no hay resta y lo explica",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "mes sin prueba: no hay resta y lo explica",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "mes sin prueba: no hay resta y lo explica",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "trail",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mes: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "ciclista",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "fuerza",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "360"
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 360,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "390"
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 390,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "aviso en Hoy",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "un enlace por informe en una sola tarjeta",
+      "ok": true,
+      "note": "2"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Sesión: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Sesión: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Sesión: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Semana: informe",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Semana: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Semana: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mes: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mes: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mes: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mesociclo: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mesociclo: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Mesociclo: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Temporada: estado vacío explicado",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Temporada: sin desplazamiento lateral",
+      "ok": true,
+      "note": "412"
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "Temporada: controles de 44 px o más",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "teclado: Intro cambia de periodo",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "región viva para el lector de pantalla",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "volver atrás",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "entrada desde Evolución",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "texto aumentado 130 %: los informes no desbordan",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "sin conexión: lo dice y ofrece reintentar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "futbol",
+      "width": 412,
+      "check": "sin errores de página",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "coach",
+      "width": 1280,
+      "check": "bandeja en Para revisar",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "profile": "coach",
+      "width": 1280,
+      "check": "ninguna ruta de informes responde 404",
+      "ok": true,
+      "note": "/api/v9/coach/athletes/a-demo/comparisons, /api/coach/athletes/a-demo/football-summary, /api/coach/athletes/a-trail/football-summary, /api/coach/athletes/a-futbol/football-summary, /api/coach/athletes/a-fuerza/football-summary, /api/coach/athletes/a-experimentado/football-summary, /api/coach/athletes/a-ciclista/football-summary, /api/v9/coach/athletes/a-demo/alerts, /api/v9/coach/athletes/a-demo/load-metrics, /api/coach/assistant-proposals, /api/coach/athletes/a-demo/football-program"
+    }
+  ],
+  "notas": [
+    "Cabecera de la app (PR 203): con texto al 130 % el botón de perfil sobresale unos píxeles a 360 px."
+  ]
+}
