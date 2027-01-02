@@ -1,0 +1,70 @@
+/* RunFlow Athlete · «Mis informes» (ene 2027). Solo con el diseño móvil (body.mv-on). */
+body.mv-on .rp-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:4px 0}
+body.mv-on .rp-nav button{grid-column:span 2;min-height:46px;border:0;border-radius:12px;background:#e2ece6;color:var(--mv-ink);font:inherit;font-size:15px;font-weight:680;padding:5px 6px;cursor:pointer;overflow-wrap:anywhere}
+body.mv-on .rp-nav button:nth-child(n+4){grid-column:span 3}
+body.mv-on .rp-nav button[aria-pressed="true"]{background:var(--mv-green);color:#fff}
+body.mv-on .rp-select{width:100%;max-width:100%;min-height:46px;border-radius:12px;background:#fff;border:1px solid #bfd4c8;padding:8px;font:inherit;font-weight:650;color:var(--mv-ink)}
+body.mv-on .rp-k{font-size:12px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--mv-green)}
+body.mv-on .rp-hero{background:#103b33;color:#fff;border-radius:22px;padding:21px 19px}
+body.mv-on .rp-hero .rp-k{color:var(--mv-lime)}
+body.mv-on .rp-hero h2{margin:8px 0 0;font-size:26px;line-height:1.12;letter-spacing:-.03em}
+body.mv-on .rp-hero p{margin:8px 0 0;color:#e1eee9;font-size:16px;line-height:1.45}
+body.mv-on .rp-pair{display:flex;gap:10px;margin-top:17px;align-items:flex-start}
+body.mv-on .rp-pair>div{flex:1;min-width:0}
+body.mv-on .rp-pair b{display:block;color:var(--mv-lime);font-size:24px;line-height:1.1;letter-spacing:-.03em;overflow-wrap:anywhere}
+body.mv-on .rp-pair small{display:block;color:#fff;font-size:13px;margin-top:2px}
+body.mv-on .rp-card{background:#fff;border:1px solid var(--mv-line);border-radius:20px;padding:18px}
+body.mv-on .rp-card h2{margin:0;font-size:20px;line-height:1.18;letter-spacing:-.02em}
+body.mv-on .rp-card p{margin:8px 0 0;color:#425b54}
+body.mv-on .rp-learn{background:#e1f3e8;border-color:transparent}
+body.mv-on .rp-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #e6ede8;padding:12px 0}
+body.mv-on .rp-row:last-child{padding-bottom:0}
+body.mv-on .rp-card h2+.rp-row,body.mv-on .rp-card p+.rp-row{margin-top:12px}
+body.mv-on .rp-row>*{min-width:0;overflow-wrap:anywhere}
+body.mv-on .rp-row>span{flex:1 1 60%}
+body.mv-on .rp-row b{font-size:17px}
+body.mv-on .rp-row small{display:block;font-size:13px;color:#536963}
+body.mv-on .rp-card em,body.mv-on .rp-row em{font-style:normal;font-weight:700;font-size:12px;padding:4px 8px;border-radius:8px;background:#e1f3ea;color:#00533f;display:inline-block}
+body.mv-on .rp-card em.amber{background:#ffefd8;color:#8f4700}
+body.mv-on .rp-card em.grey{background:#e9eeeb;color:#4a5d57}
+body.mv-on .rp-mark{display:block;font-size:25px;line-height:1.2;color:var(--mv-green);margin:11px 0 6px;overflow-wrap:anywhere}
+body.mv-on .rp-mark span{font-size:19px;color:#5a7368}
+body.mv-on .rp-series{margin:14px 0 9px;display:flex;gap:4px;align-items:end;height:53px}
+body.mv-on .rp-series i{display:block;border-radius:4px;height:90%;background:#008565}
+body.mv-on .rp-series i.rest{height:40%;background:#cbded6}
+body.mv-on .rp-series i.hot{height:100%;background:#bc6209}
+body.mv-on .rp-series i.grey{background:#9fb4ac}
+body.mv-on .rp-small{font-size:14px;color:#49635b}
+body.mv-on .rp-details{background:#fff;border:1px solid var(--mv-line);border-radius:20px;padding:4px 16px}
+body.mv-on .rp-details summary{cursor:pointer;min-height:44px;padding:11px 0;color:var(--mv-green);font-weight:720;overflow-wrap:anywhere}
+body.mv-on .rp-details p{margin:0 0 12px;color:#425b54}
+body.mv-on .rp-more-body{display:flex;flex-direction:column;gap:12px;padding-bottom:14px}
+body.mv-on .rp-more-body .rp-card{border-radius:16px}
+body.mv-on .rp-foot{font-size:13px;color:#536963;text-align:center;margin:4px 0 0}
+body.mv-on .rp-links{display:flex;flex-direction:column;gap:8px}
+body.mv-on .rp-links .mv-btn{min-height:46px;justify-content:flex-start;text-align:left}
+body.mv-on #mvReports{gap:12px}
+/* Informe de sesión: estado del objetivo, cuatro preguntas y píldora (v1.2.0) */
+body.mv-on .rp-status{display:inline-flex;align-items:center;gap:9px;margin-top:12px;background:#fff;color:#103b33;border-radius:999px;padding:7px 14px 7px 9px;font-size:15.5px;min-height:44px;box-sizing:border-box}
+body.mv-on .rp-status .rp-st-dot{font-size:20px;line-height:1}
+body.mv-on .rp-card > .rp-status{margin:0 0 4px}
+body.mv-on .rp-q h2{display:flex;gap:8px;align-items:flex-start;font-size:17px}
+body.mv-on .rp-q p{font-size:16px;line-height:1.5}
+body.mv-on .rp-q-verde{border-left:5px solid #2e9b57}body.mv-on .rp-q-naranja{border-left:5px solid #e08a1e}body.mv-on .rp-q-rojo{border-left:5px solid #d04a3a}body.mv-on .rp-q-azul{border-left:5px solid #2f6fd6}body.mv-on .rp-q-blanco{border-left:5px solid #a9b4b0}
+body.mv-on .rp-pill{background:#fff8e6;border-color:#f1dfad}
+body.mv-on .rp-pill .rp-pill-go{min-height:44px;margin-top:6px}
+body.mv-on .rp-dev{margin-top:10px;padding:10px 12px;border-radius:12px;background:#fff3e8}
+body.mv-on .rp-dev p{margin:4px 0 0;font-size:15px}
+body.mv-on .rp-tech > summary{min-height:44px}
+@media (max-width:375px){body.mv-on .rp-hero,body.mv-on .rp-card{padding:16px}body.mv-on .rp-nav button{font-size:13.5px;padding:6px 4px}body.mv-on .rp-row b{font-size:16px}}
+/* Historial de 3, 6 y 12 meses */
+.rp-hist-ctl{display:grid;gap:8px;margin:6px 0 10px}
+.rp-hist-months button{min-height:44px}
+.rp-hist{display:grid;gap:6px}
+.rp-hist-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:32px}
+.rp-hist-row small.rp-hist-note{grid-column:2 / 4;color:#52615c;font-size:13px;line-height:1.3}
+.rp-hist-row.brk{border-top:2px dashed #c9d6d0;padding-top:6px}
+.rp-hist-m{font-size:14px;color:#2f4a42;font-weight:650}
+.rp-hist-bar{height:10px;border-radius:6px;background:#e6efeb;overflow:hidden}
+.rp-hist-bar i{display:block;height:100%;background:#0b6b50;border-radius:6px}
+.rp-hist-gap{grid-column:2 / 4;font-size:14px;color:#6b7873;font-style:italic}
