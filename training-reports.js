@@ -22,6 +22,7 @@
 const crypto = require('crypto');
 const R = require('./public/js/training-reports-model.js');
 const FormMetrics = require('./public/js/form-metrics.js');
+const Effect = require('./public/js/training-effect.js');
 
 const MISSING = new Set(['PGRST205', 'PGRST204', '42P01', '42703']);
 const pendingMigration = error => Boolean(error && (MISSING.has(error.details?.code) || MISSING.has(error.code) || /schema cache|does not exist|Could not find the table/i.test(String(error.message || ''))));
@@ -209,10 +210,48 @@ function createTrainingReports(ctx) {
     const log = workout && workout.manual_log ? { ...workout.manual_log } : null;
     const observations = await store.observations(athleteId).catch(error => { if (error.status === 503) return []; throw error; });
     const previous = workout ? await previousEquivalent(athleteId, workout, blocks, date) : null;
-    const input = { athlete: await athleteOf(athleteId), workout, activities: acts, log, reflection, blocks, observations, previous, today, cutoff: stamp() };
+    const learning = await learningFor(athleteId, date).catch(() => ({}));
+    const input = { athlete: await athleteOf(athleteId), workout, activities: acts, log, reflection, blocks, observations, previous, today, cutoff: stamp(), zones, learning };
     input.missing_sources = reflections.__missing ? ['reflexion_sin_migracion'] : [];
     return input;
   }
+  // Aprendizaje: lecciones ya hechas en «Aprender» y píldoras ya mostradas en informes de sesión publicados. Sirve para
+  // no repetir la misma píldora y subir de nivel. Si falta la tabla de lecciones (migración sin aplicar), se sigue sin ella.
+  async function learningFor(athleteId, beforeDate) {
+    let progress = [];
+    try { progress = DEMO_MODE ? demoList('lesson_progress').filter(r => r.athlete_id === athleteId) : await prodRows('athlete_lesson_progress', `athlete_id=eq.${enc(athleteId)}&select=lesson_id,status`); } catch { progress = []; }
+    const rows = DEMO_MODE ? demoList('training_reports').filter(r => r.athlete_id === athleteId && r.type === 'session' && r.publication_status === 'published') : await store.list({ query: `athlete_id=eq.${enc(athleteId)}&type=eq.session&publication_status=eq.published` }).catch(() => []);
+    const shown = rows.filter(r => !beforeDate || r.period_start < beforeDate).sort((a, b) => String(b.period_start).localeCompare(String(a.period_start))).map(r => r.report && r.report.athlete_view && r.report.athlete_view.pill && r.report.athlete_view.pill.id).filter(Boolean);
+    const seen = {}; for (const id of shown) seen[id] = (seen[id] || 0) + 1;
+    return { done: progress.filter(r => r.status === 'done').map(r => r.lesson_id), seen, recent: shown.slice(0, 3) };
+  }
+  // Análisis de estímulo ya guardado de cada sesión (último borrador o publicado de su clave).
+  async function sessionStimuli(athleteId, workoutIds) {
+    const ids = new Set((workoutIds || []).map(String));
+    if (!ids.size) return {};
+    const rows = DEMO_MODE ? demoList('training_reports').filter(r => r.athlete_id === athleteId && r.type === 'session') : await store.list({ query: `athlete_id=eq.${enc(athleteId)}&type=eq.session&review_status=neq.discarded` }).catch(() => []);
+    const out = {};
+    for (const r of rows.sort((a, b) => a.revision - b.revision)) {
+      const wid = r.report && r.report.ref && r.report.ref.workout_id;
+      if (!wid || !ids.has(String(wid)) || r.review_status === 'discarded' || r.revoked_at) continue;
+      const a = r.report.coach_annex || {};
+      if (a.stimulus) out[wid] = { stimulus: a.stimulus, status: a.compliance ? a.compliance.status : null };
+    }
+    return out;
+  }
+  // Minutos medidos por dominio (tiempo en zonas de Intervals o registro continuo). Sin dato, no se inventa.
+  function zoneMinutes(acts, zones) {
+    const sum = {}; let covered = 0;
+    for (const a of acts) {
+      let x = null; try { x = Effect.analyse({ activity: a, athleteZones: zones }); } catch { x = null; }
+      if (!x || !x.available) continue;
+      covered += 1;
+      for (const [k, v] of Object.entries(x.minutes || {})) sum[k] = (sum[k] || 0) + v;
+    }
+    if (!covered) return null;
+    return Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, Math.round(v)]));
+  }
+
   // Sesión equivalente anterior: mismo título y estructura, ya analizada. Compara la media de las series.
   async function previousEquivalent(athleteId, workout, blocks, date) {
     const rows = DEMO_MODE ? demoList('training_reports').filter(r => r.athlete_id === athleteId && r.type === 'session') : await store.list({ query: `athlete_id=eq.${enc(athleteId)}&type=eq.session&period_start=lt.${date}` }).catch(() => []);
@@ -233,7 +272,13 @@ function createTrainingReports(ctx) {
     const next = weeks.find(w => w.week_start === R.addDays(ws, 7) && w.status === 'published');
     const reflections = await store.reflections(athleteId, (week.workouts || []).map(w => w.id));
     if (reflections.__missing) delete reflections.__missing;
-    return { athlete: await athleteOf(athleteId), week, unplanned: week.unplanned_activities || [], reflections, next_week_published: Boolean(next), today: localDate(), cutoff: stamp() };
+    // «¿Qué hemos trabajado?»: estímulos ya analizados, minutos medidos por zona y la semana anterior (descarga).
+    const prevWeek = weeks.find(w => w.week_start === R.addDays(ws, -7)) || (await listCalendarWeeks(athleteId, R.addDays(ws, -7), R.addDays(ws, -7)).catch(() => [])).find(w => w.week_start === R.addDays(ws, -7));
+    const prevMin = prevWeek ? (prevWeek.workouts || []).reduce((s2, w) => s2 + (Number(w.actual && w.actual.duration_min) || Number(w.manual_log && w.manual_log.actual_duration_min) || 0), 0) : null;
+    const zones = await athleteZones(athleteId).catch(() => ({}));
+    const acts = await rawActivities(athleteId, ws, R.addDays(ws, 6)).catch(() => []);
+    return { athlete: await athleteOf(athleteId), week, unplanned: week.unplanned_activities || [], reflections, next_week_published: Boolean(next), today: localDate(), cutoff: stamp(),
+      session_reports: await sessionStimuli(athleteId, (week.workouts || []).map(w => w.id)), zone_minutes: zoneMinutes(acts, zones), previous_week: prevMin ? { minutes: prevMin } : null, learning: await learningFor(athleteId, null).catch(() => ({})) };
   }
 
   // Cortes del modelo de campo al cierre de cada mes, sin datos posteriores a la fecha de corte.
@@ -258,7 +303,13 @@ function createTrainingReports(ctx) {
     const a = discipline === 'run' ? formAt(acts, p.end) : {}, b = discipline === 'run' ? formAt(acts, cutoffM) : {};
     const observations = await store.observations(athleteId).catch(error => { if (error.status === 503) return []; throw error; });
     const monthActs = acts.filter(x => { const d = R.activityLocalDate(x); return d >= m.start && d <= m.end; });
-    return { athlete: await athleteOf(athleteId), month, discipline, observations, efficiency: [a.eff, b.eff].filter(Boolean), estimates: [a.est, b.est].filter(Boolean), activities_in_month: monthActs.length, activity_ids: monthActs.map(x => String(x.intervals_activity_id || x.id)).sort(), cutoff: stamp() };
+    // Sesiones publicadas del mes (semanas que empiezan o terminan dentro del mes; cada sesión por su fecha prevista).
+    const weeks = await listCalendarWeeks(athleteId, R.monday(m.start), R.monday(m.end)).catch(() => []);
+    const workouts = weeks.filter(w => w.status === 'published').flatMap(w => w.workouts || []).filter(w => { const d = String(w.workout_date).slice(0, 10); return d >= m.start && d <= m.end; });
+    const reflections = workouts.length ? await store.reflections(athleteId, workouts.map(w => w.id)).catch(() => ({})) : {};
+    if (reflections.__missing) delete reflections.__missing;
+    const zonesM = await athleteZones(athleteId).catch(() => ({}));
+    return { athlete: await athleteOf(athleteId), month, discipline, observations, workouts, reflections, today, session_reports: await sessionStimuli(athleteId, workouts.map(w => w.id)), zone_minutes: zoneMinutes(discipline === 'strength' ? [] : monthActs, zonesM), efficiency: [a.eff, b.eff].filter(Boolean), estimates: [a.est, b.est].filter(Boolean), activities_in_month: monthActs.length, activity_ids: monthActs.map(x => String(x.intervals_activity_id || x.id)).sort(), cutoff: stamp() };
   }
 
   async function blockInput(athleteId, blockId) {

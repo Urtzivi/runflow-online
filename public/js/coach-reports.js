@@ -38,6 +38,7 @@
 .crp-modal{background:#f6f8f7;border-radius:18px;max-width:1080px;width:100%;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
 .crp-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}@media(max-width:860px){.crp-grid{grid-template-columns:1fr}}
 .crp-box{background:#fff;border:1px solid #e1e7e3;border-radius:14px;padding:14px;margin-bottom:12px}
+.crp-dim{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}.crp-dim td{border-top:1px solid #eef1ef;padding:5px 6px;vertical-align:top}.crp-dim td:first-child{font-weight:700;white-space:nowrap}
 .crp-box h3{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#006b50}
 .crp-box ul{margin:0;padding-left:18px}.crp-box li{margin:4px 0}
 .crp-phone{background:#f4f7f5;border:1px solid #dce7e1;border-radius:22px;padding:12px;max-height:620px;overflow:auto}
@@ -88,7 +89,28 @@
       return `<div class="c"><b>${esc(s.title)}</b>${s.text ? `<br>${esc(s.text)}` : ''}${(s.rows || []).map(r => `<br>${esc(r.label)}: <b>${esc(r.value)}</b>${r.note ? ` <small>(${esc(r.note)})</small>` : ''}`).join('')}</div>`;
     };
     return `<div class="crp-phone" aria-label="Vista del atleta"><div class="h"><small>${esc(v.kicker || '')}</small><h3 style="margin:4px 0;color:#fff">${esc(v.headline)}</h3><div>${esc(v.summary)}</div>${(v.facts || []).map(([a, b]) => `<div style="margin-top:6px"><b>${esc(a)}</b> <small>${esc(b)}</small></div>`).join('')}</div>
-      ${v.idea ? `<div class="c" style="background:#e1f3e8">${esc(v.idea)}</div>` : ''}${(v.sections || []).map(sec).join('')}${(v.details || []).map(x => `<div class="c"><b>${esc(x.q)}</b><br>${esc(x.a)}</div>`).join('')}</div>`;
+      ${v.status ? `<div class="c"><b>${esc(v.status.emoji)} ${esc(v.status.label)}</b></div>` : ''}${(v.questions || []).map(x => `<div class="c"><b>${esc(x.q)}</b><br>${esc(x.a)}</div>`).join('')}
+      ${v.pill ? `<div class="c" style="background:#fff8e6"><b>Píldora: ${esc(v.pill.title)}</b> <small>(nivel ${esc(v.pill.level)})</small><br>${esc(v.pill.text)}</div>` : ''}
+      ${v.worked ? `<div class="c"><b>${esc(v.worked.title)}</b>${(v.worked.rows || []).map(r => `<br>${esc(r.label)}: <b>${esc(r.value)}</b>${r.note ? ` <small>(${esc(r.note)})</small>` : ''}`).join('')}${(v.worked.deviations || []).map(t => `<br><small>${esc(t)}</small>`).join('')}</div>` : ''}
+      ${v.idea && !v.questions ? `<div class="c" style="background:#e1f3e8">${esc(v.idea)}</div>` : ''}${v.questions ? '<div class="c"><small>Detalles técnicos (desplegable en la app):</small></div>' : ''}${(v.sections || []).map(sec).join('')}${(v.details || []).map(x => `<div class="c"><b>${esc(x.q)}</b><br>${esc(x.a)}</div>`).join('')}</div>`;
+  }
+  // Análisis técnico completo para el entrenador: estímulo previsto y observado, cinco dimensiones y regla aplicada.
+  const DIM = { ejecucion: 'Ejecución', intensidad: 'Intensidad', dosis: 'Dosis', instrucciones: 'Instrucciones', objetivo: 'Objetivo deportivo' };
+  const DSTATE = { ok: '✔︎ sí', parcial: '◐ en parte', no: '✖︎ no', desconocido: '? sin dato', adaptado: '↻ adaptado' };
+  const CONF = { alta: 'alta', media: 'media', baja: 'baja' };
+  function stimulusBox(a) {
+    if (!a || (!a.stimulus && !a.worked)) return '';
+    if (!a.stimulus && a.worked) return `<div class="crp-box"><h3>¿Qué hemos trabajado? (detalle)</h3><ul>${(a.worked.rows || []).map(x => `<li>${esc(x.label)}: <b>${esc(x.value)}</b>${x.note ? ` <small>${esc(x.note)}</small>` : ''}</li>`).join('')}${(a.worked.deviations || []).map(x => `<li>${esc(x.text)}</li>`).join('')}</ul><p class="crp-muted">${esc(a.worked.text || '')}</p></div>`;
+    const st = a.stimulus, c = a.compliance || {};
+    const sp = st.planned || {}, so = st.observed || {};
+    return `<div class="crp-box"><h3>Estímulo y cumplimiento</h3>
+      <p><b>Previsto:</b> ${esc(sp.technical || sp.main || 'sin determinar')}${(sp.secondary || []).length ? ` + ${esc(sp.secondary.join(', '))}` : ''} <small>(${esc(sp.source || 'sin fuente')})</small><br>
+      <b>Observado/probable:</b> ${esc(so.technical || so.main || 'sin evidencia')}${(so.secondary || []).length ? ` + ${esc(so.secondary.join(', '))}` : ''} · intensidad ${esc(so.intensity || '—')} · confianza ${esc(CONF[so.confidence] || 'sin determinar')} · ${esc(st.match)}</p>
+      <table class="crp-dim"><tbody>${Object.entries(c.dimensions || {}).map(([k, v]) => `<tr><td>${esc(DIM[k] || k)}</td><td>${esc(DSTATE[v.state] || v.state)}</td><td><small>${esc(v.text || '')}</small></td></tr>`).join('')}</tbody></table>
+      <p><b>Estado:</b> ${esc(c.status || '—')} · regla <code>${esc(c.rule || '—')}</code>${(c.why || []).length ? ` · ${esc(c.why.join(' '))}` : ''}</p>
+      ${(so.evidence || []).length ? `<p><b>Evidencias:</b></p><ul>${so.evidence.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${(so.missing || []).length ? `<p><b>Falta:</b> ${esc(so.missing.join('; '))}</p>` : ''}
+      <p class="crp-muted">Criterios ${esc(c.criteria_version || '—')}${c.validated ? '' : ' · pendientes de validación deportiva'}.</p></div>`;
   }
   function detailHtml(r) {
     const a = r.coach_annex || {};
@@ -103,6 +125,7 @@
       ${r.publish_error ? `<p class="crp-err">Último intento de publicación: ${esc(r.publish_error)}</p>` : ''}${r.generation_error ? `<p class="crp-err">Última lectura de datos: ${esc(r.generation_error)}</p>` : ''}
       <div class="crp-grid"><div>
         ${list('Hechos y fuentes', (r.evidence || []).map(e => ({ html: `<span class="crp-ev"><b>${esc(e.kind)}</b> · ${esc(e.text)} <small>(${esc(e.source || '—')}${e.date ? `, ${esc(d(e.date))}` : ''})</small></span>` })), 'Sin hechos registrados.')}
+        ${stimulusBox(a)}
         ${list('Alertas', a.alerts, 'Sin alertas.')}
         ${list('Datos que faltan', [...(r.missing || []).map(m => `${m.field}: ${m.reason}`), ...(a.pending_data || [])], 'No falta nada.')}
         ${list('Conflictos', a.conflicts, 'Sin conflictos.')}

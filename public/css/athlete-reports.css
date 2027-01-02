@@ -44,6 +44,18 @@ body.mv-on .rp-foot{font-size:13px;color:#536963;text-align:center;margin:4px 0 
 body.mv-on .rp-links{display:flex;flex-direction:column;gap:8px}
 body.mv-on .rp-links .mv-btn{min-height:46px;justify-content:flex-start;text-align:left}
 body.mv-on #mvReports{gap:12px}
+/* Informe de sesión: estado del objetivo, cuatro preguntas y píldora (v1.2.0) */
+body.mv-on .rp-status{display:inline-flex;align-items:center;gap:9px;margin-top:12px;background:#fff;color:#103b33;border-radius:999px;padding:7px 14px 7px 9px;font-size:15.5px;min-height:44px;box-sizing:border-box}
+body.mv-on .rp-status .rp-st-dot{font-size:20px;line-height:1}
+body.mv-on .rp-card > .rp-status{margin:0 0 4px}
+body.mv-on .rp-q h2{display:flex;gap:8px;align-items:flex-start;font-size:17px}
+body.mv-on .rp-q p{font-size:16px;line-height:1.5}
+body.mv-on .rp-q-verde{border-left:5px solid #2e9b57}body.mv-on .rp-q-naranja{border-left:5px solid #e08a1e}body.mv-on .rp-q-rojo{border-left:5px solid #d04a3a}body.mv-on .rp-q-azul{border-left:5px solid #2f6fd6}body.mv-on .rp-q-blanco{border-left:5px solid #a9b4b0}
+body.mv-on .rp-pill{background:#fff8e6;border-color:#f1dfad}
+body.mv-on .rp-pill .rp-pill-go{min-height:44px;margin-top:6px}
+body.mv-on .rp-dev{margin-top:10px;padding:10px 12px;border-radius:12px;background:#fff3e8}
+body.mv-on .rp-dev p{margin:4px 0 0;font-size:15px}
+body.mv-on .rp-tech > summary{min-height:44px}
 @media (max-width:375px){body.mv-on .rp-hero,body.mv-on .rp-card{padding:16px}body.mv-on .rp-nav button{font-size:13.5px;padding:6px 4px}body.mv-on .rp-row b{font-size:16px}}
 /* Historial de 3, 6 y 12 meses */
 .rp-hist-ctl{display:grid;gap:8px;margin:6px 0 10px}

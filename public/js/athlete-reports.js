@@ -52,13 +52,35 @@
   }
   const details = r => (r.details || []).map(x => `<details class="rp-details"><summary>${esc(x.q)}</summary><p>${esc(x.a)}</p></details>`).join('');
 
+  // Informe de sesión con la jerarquía móvil: 1 título, 2 resultado, 3 qué queríamos, 4 qué hemos trabajado,
+  // 5 explicación breve, 6 qué hemos aprendido (y píldora opcional), 7 detalles técnicos desplegables.
+  const Q_ICON = { queriamos: '🎯', trabajado: '🏃', conseguido: '✅', aprender: '💡' };
+  const statusBadge = st => (st ? `<div class="rp-status rp-st-${esc(st.code)}" role="status"><span class="rp-st-dot" aria-hidden="true">${esc(st.emoji)}</span><b>${esc(st.label)}</b></div>` : '');
+  const pillCard = p => (p ? `<section class="rp-card rp-pill"><div class="rp-k">Píldora · 1 min${p.level > 1 ? ` · nivel ${p.level}` : ''}</div><h2>${esc(p.title)}</h2><p>${esc(p.text)}</p>
+    <button type="button" class="mv-btn pale rp-pill-go" data-mv-lesson="${esc(p.lesson || p.id)}">Ver en Aprender</button><p class="rp-small">Opcional: no cuenta para tu cumplimiento.</p></section>` : '');
+  const workedCard = w => (w ? `<section class="rp-card rp-worked"><h2>${esc(w.title)}</h2>${(w.rows || []).map(row).join('')}${(w.deviations || []).length ? `<div class="rp-dev"><b>Diferencias con el plan</b>${w.deviations.map(t => `<p>${esc(t)}</p>`).join('')}</div>` : ''}<p class="rp-small">${esc(w.text || '')}</p></section>` : '');
+  function sessionHtml(r) {
+    const byId = Object.fromEntries((r.questions || []).map(x => [x.id, x]));
+    const qCard = (id, cls = '') => byId[id] ? `<section class="rp-card rp-q ${cls}" data-rp-q="${id}"><h2><span aria-hidden="true">${Q_ICON[id]}</span> ${esc(byId[id].q)}</h2><p>${esc(byId[id].a)}</p></section>` : '';
+    const tech = (r.sections || []);
+    return `<section class="rp-hero rp-hero-s"><div class="rp-k">${esc(periodLabel(r).replace(/ · .*/, ''))}</div><h2>${esc(r.headline)}</h2>${statusBadge(r.status)}</section>
+      ${qCard('queriamos')}${qCard('trabajado')}${qCard('conseguido', `rp-q-${esc(r.status ? r.status.code : '')}`)}${qCard('aprender', 'rp-learn')}
+      ${pillCard(r.pill)}
+      <details class="rp-details rp-more rp-tech"><summary>Ver detalles técnicos</summary><div class="rp-more-body">
+        <section class="rp-card"><p>${esc(r.summary || '')}</p>${(r.facts || []).length ? `<div class="rp-pair">${r.facts.map(([v, k]) => `<div><b>${esc(v)}</b><small>${esc(k)}</small></div>`).join('')}</div>` : ''}</section>
+        ${tech.map(section).join('')}${details(r)}</div></details>
+      <p class="rp-foot">Preparado con datos de RunFlow y revisado por tu entrenador${r.published_at ? ` · publicado el ${d(r.published_at)}` : ''}. Una sola sesión da un estímulo, no cambia tus umbrales. Este informe no cambia tu plan ni tus zonas.</p>`;
+  }
+
   function reportHtml(r) {
+    if (r.type === 'session' && r.questions) return sessionHtml(r);
     // Orden: 20 segundos (titular, cifras, idea) y después el detalle.
-    const main = (r.sections || []).filter(s => ['realizado', 'trabajado', 'objetivos', 'hitos', 'hecho'].includes(s.id) || s.kind);
-    const rest = (r.sections || []).filter(s => !main.includes(s));
+    const main = (r.sections || []).filter(s => ['realizado', 'trabajado', 'objetivos', 'hitos', 'hecho'].includes(s.id) || s.kind).filter(s => !(r.worked && s.id === 'trabajado_periodo'));
+    const rest = (r.sections || []).filter(s => !main.includes(s) && !(r.worked && s.id === 'trabajado_periodo'));
     const history = r.type === 'month' && r.history ? `<section class="rp-card rp-history" id="rpHistory" data-discipline="${esc(r.discipline || 'run')}" data-series="${esc((r.history.series || r.history.indicators || []).join(','))}"><h2>Tu historial</h2><p class="rp-small">Cargando…</p></section>` : '';
-    return `${hero(r)}
+    return `${hero(r)}${r.status ? statusBadge(r.status) : ''}
       ${r.idea && !(r.sections || []).some(s => s.learn && s.text === r.idea) ? `<section class="rp-card rp-learn"><h2>Qué te llevas</h2><p>${esc(r.idea)}</p></section>` : ''}
+      ${workedCard(r.worked)}${pillCard(r.pill)}
       ${main.map(section).join('')}
       <details class="rp-details rp-more"><summary>Ver detalle</summary><div class="rp-more-body">${rest.map(section).join('') || '<p>No hay más detalle para este informe.</p>'}</div></details>
       ${details(r)}${history}

@@ -7,7 +7,7 @@
   'use strict';
   const KEY = 'runflow_ui_movil';
   const M = window.RunflowMovil, I = window.RunflowInsights, Seq = window.RunflowSessionSequence;
-  const Lessons = (window.RunflowLessons && window.RunflowLessons.LESSONS) || [];
+  const Lessons = (window.RunflowLessons && (window.RunflowLessons.ALL_LESSONS || window.RunflowLessons.LESSONS)) || [];
   const q = (s, r = document) => r.querySelector(s);
   const qa = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

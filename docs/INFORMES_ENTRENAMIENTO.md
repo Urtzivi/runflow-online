@@ -53,6 +53,16 @@ sincronizar actividades (últimos 2 días). Nunca publica.
 | `RUNFLOW_REPORTS` | `off` | `off`: todo apagado, la app queda como antes. `draft`: solo bandeja del entrenador. `on`: además, el deportista ve lo publicado |
 | `RUNFLOW_REPORTS_PUBLISH` | `off` | Permite publicar |
 | `RUNFLOW_REPORTS_PILOT` | vacío = nadie | Lista de ids o correos que pueden recibir informes publicados |
+| `RUNFLOW_REPORTS_SCHEDULE` | `off` (también en demo) | Cierres programados dentro del servidor: semana, mes por disciplina con datos, mesociclo y temporada. Solo crean o actualizan **borradores**; nunca publican |
+| `RUNFLOW_REPORTS_SCHEDULE_HOUR` | `4` | Hora local (Europe/Madrid) a partir de la que se ejecuta una vez al día |
+
+**Programador.** No había un programador externo para informes (ni cron de Render ni rutina de Claude). Se usa un
+`setInterval` de 30 minutos dentro de `server.js`, igual que el refresco diario de rendimiento; la ejecución es
+idempotente (huella de fuentes, una vez al día, una sola ejecución a la vez, reintento de fallos temporales).
+
+**Apagar sin borrar el historial.** 1) `RUNFLOW_REPORTS_SCHEDULE=off` detiene los cierres. 2) `RUNFLOW_REPORTS_PUBLISH=off`
+impide publicar. 3) `RUNFLOW_REPORTS=draft` oculta todo al deportista; `off` lo oculta también al entrenador. Ninguno
+borra filas: los informes, revisiones, eventos y avisos quedan en sus tablas y reaparecen al volver a activar.
 
 En demostración (`DEMO_MODE`) todo está activo para probar.
 
@@ -99,6 +109,34 @@ menores, piernas cargadas tras clase); la regla de dosis con repeticiones desigu
 | Ritmo umbral estimado | `form-metrics.js` (ritmo en carreras recientes, modelo de campo) | Estimación; no es LT2 |
 | Ritmo a pulso fijo | `form-metrics.js`, rodajes similares a pulso de referencia fijo | Eficiencia; no indica dónde está LT1 |
 
+## 5 bis. Filosofía de análisis y aprendizaje
+
+Detalle completo, catálogo de estímulos, criterios y los 25 escenarios con su mensaje exacto en
+[`docs/INFORMES_ESTIMULOS.md`](INFORMES_ESTIMULOS.md) (generado desde el código con `scripts/informes-estimulos-doc.cjs`).
+Resumen: informe de sesión con cuatro preguntas; estímulo previsto frente a observado con confianza y evidencias;
+cinco dimensiones (ejecución, intensidad, dosis, instrucciones, objetivo) y estado 🟢🟠🔴🔵⚪; píldora opcional que no
+se repite y sube de nivel; «¿Qué hemos trabajado?» en semana y mes sin sumar categorías solapadas; ninguna mejora
+fisiológica atribuida a una sola sesión. No cambia la planificación, las zonas ni el asistente.
+
+## 5 ter. Revisión independiente del PR 204: ocho errores
+
+| # | Caso | Antes (36c0fdb) | Después |
+|---|---|---|---|
+| 1 | Series lejos de LT2 | Se decía «cerca de LT2» con margen propio | Solo se afirma con banda del plan vinculada y todas las series dentro; series mixtas se describen una a una |
+| 2 | LT1 frente a LT2 | Sesión de LT1 leída como segundo umbral | Indicador concreto del plan; «umbral» a secas queda ambiguo |
+| 3 | Igualdad (también potencia) | «por encima/debajo» con valores iguales | «coincidió con tu LT2 (4:16/km)» y «230 W» sin signo |
+| 4 | Cabecera del primer mes | Resta sin prueba anterior | «Primera prueba de LT2» / «Nueva prueba» / «Comparación no mensual» según las tarjetas |
+| 5 | Protocolos desconocidos | Se comparaban | Sin método o protocolo en ambas: no comparable |
+| 6 | Sin evidencia nueva | Se repetía el dato como nuevo | «Sin datos nuevos»; cobertura desconocida si faltan las carreras |
+| 7 | Comentario compartido editado | La huella no cambiaba | El comentario y la reflexión tardía actualizan el borrador (la nota privada no) |
+| 8 | Sesión movida y husos horarios | Referencias del día previsto | Fecha local real de inicio; referencias de ese día; las del día previsto se guardan aparte |
+
+Cambio de contrato documentado: las series mensuales de eficiencia y estimación llevan ahora `runs` (ids de carreras)
+para saber si hay evidencia nueva; los adaptadores M02/M04 de `test-informes-casos.cjs` los pasan (contrato 1.1).
+
+**Permisos comprobados** (`test-informes-servicio.cjs`, «historial y permisos»): un entrenador sin el atleta recibe 403;
+un deportista en rutas de entrenador recibe 403; el deportista solo ve su historial publicado.
+
 ## 6. Seis ejemplos completos
 
 En `docs/INFORMES_EJEMPLOS.md` (revisión del entrenador + vista del deportista, cada periodo). Casos: Aitor (plan B),
@@ -110,13 +148,18 @@ Nerea (FTP), Laura (fuerza dirigida), Jon (fútbol, menor de edad).
 | Prueba | Resultado |
 |---|---|
 | 21 casos de aceptación (`scripts/test-informes-casos.cjs`) | 22/22 (21 casos + recuento) |
-| Integración en entorno aislado (`scripts/test-informes-servicio.cjs`) | 14/14 |
+| Revisión independiente (`scripts/test-informes-revision-pr204.cjs`, archivo de ChatGPT sin cambios) | Antes 1/9 · después 9/9 |
+| Regresiones de la revisión (`scripts/test-informes-regresiones.cjs`) | 19/19 |
+| Cierres programados e historial (`scripts/test-informes-cierres.cjs`) | 5/5 |
+| 25 escenarios de la filosofía + catálogo, píldoras, semana y mes (`scripts/test-informes-escenarios.cjs`) | 37/37 |
+| Integración en entorno aislado (`scripts/test-informes-servicio.cjs`) | 15/15 |
 | Revisión piloto de solo lectura (`scripts/test-informes-piloto.cjs`) | 2/2 |
-| Simulación de seis perfiles en navegador, 360/390/412 (`scripts/e2e-informes.cjs`) | 500/500 comprobaciones |
+| Simulación de seis perfiles en navegador + estados 🟢🟠🔴🔵⚪, 360/390/412 (`scripts/e2e-informes.cjs`) | 615/615 comprobaciones |
+| Experiencia móvil del PR 203 (`scripts/e2e-athlete-movil.cjs`) tras tocar «Aprender» | 181/181 |
 | Maqueta del paquete, `05_PRUEBA_MAQUETA.py` sin cambios, Chrome del sistema | 360/390/412: los 6 casos correctos |
 | SQL en Postgres 16 desechable (esquema mínimo) | Aplica, es idempotente, la unicidad y el indicador se respetan, la reversión conserva filas |
 | `validate-v9-batch.mjs`, `validate-v10-calendar-planner.mjs` | OK |
-| Suite completa en serie (`node --test --test-concurrency=1 scripts/test-*.cjs`) | Antes: 389 pruebas, 384 correctas, 1 fallo. Después: 427 pruebas, 422 correctas, el mismo fallo (las 4 restantes son pruebas «todo» que ya existían) |
+| Suite completa en serie (`node --test --test-concurrency=1 scripts/test-*.cjs`) | Antes del PR: 389 pruebas, 384 correctas, 1 fallo. Ahora: 498 pruebas, 493 correctas, el mismo fallo (las 4 restantes son pruebas «todo» que ya existían) |
 
 Fallo previo conocido, no relacionado: `scripts/test-v11-p0-pr202-e2e.cjs` prueba 6 («Vuelta tras 36 días…») falla
 igual sin estos cambios.
@@ -127,6 +170,10 @@ igual sin estos cambios.
   en una base desechable local.
 - **Simulado:** todo lo de los deportistas (datos inventados), el chequeo diario (simulado en la prueba de navegador),
   la bandeja del entrenador en modo demostración.
+- **No se pudo ejecutar aquí:** la migración contra la base real, Intervals real (segundos en zona por serie), el
+  programador en Render (apagado por defecto) y la revisión deportiva de los criterios (`validated: false`).
+- **Capturas de estados:** los informes 🟢🟠🔴🔵⚪ se construyen con el modelo real y la misma lista cerrada de campos
+  del servidor (`athleteView`) y se sirven a la app real; los de los seis perfiles pasan por el servidor completo.
 - **Pendiente (necesita autorización de Ur):** aplicar la migración, activar `draft` en producción, la revisión
   piloto con los seis atletas reales, publicar a cualquier deportista, fusionar y desplegar.
 
@@ -146,7 +193,7 @@ igual sin estos cambios.
 | Guion | Implementado | Motivo |
 |---|---|---|
 | Segundos en zona por repetición | «Sin dato» y se explica | Necesita la serie temporal de Intervals; no se descarga en esta entrega |
-| Historial de 3, 6 y 12 meses | Nota «se mostrará con cada cierre mensual publicado» | Aún no hay cierres guardados |
+| Historial de 3, 6 y 12 meses | Hecho: solo cierres publicados, huecos sin rellenar, cortes por cambio de método; pruebas, eficiencia y estimación separadas | — |
 | Metodología M03/M07/M17 y anexos A, B, D | Reglas del paquete | Los documentos no están en el repositorio |
 | Vista de carga del club para fútbol | Prueba con Jon (menor) en modo demostración | No hay datos de club reales |
 | Maqueta con Chromium de Playwright | Chrome del sistema | La descarga de Chromium está bloqueada aquí |

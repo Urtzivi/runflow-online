@@ -16,12 +16,12 @@
  *
  * Navegador: window.RunflowReports · Node: require('./public/js/training-reports-model.js'). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./athlete-movil-model.js'));
-  else root.RunflowReports = factory(root.RunflowMovil);
-})(typeof self !== 'undefined' ? self : this, function (Movil) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./athlete-movil-model.js'), require('./training-stimuli.js'), require('./athlete-lessons.js'), require('./athlete-insights.js'));
+  else root.RunflowReports = factory(root.RunflowMovil, root.RunflowStimuli, root.RunflowLessons, root.RunflowInsights);
+})(typeof self !== 'undefined' ? self : this, function (Movil, Stimuli, LessonsMod, Insights) {
   'use strict';
 
-  const ALGORITHM_VERSION = 'informes-1.1.0';
+  const ALGORITHM_VERSION = 'informes-1.2.0';
   const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
   const iso = v => String(v || '').slice(0, 10);
   const addDays = (day, n) => { const d = new Date(`${iso(day)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -582,6 +582,336 @@
   }
   function reportKey(type, athleteId, ref, discipline) { return [athleteId, type, discipline || 'todas', ref].join(':'); }
 
+  // =====================================================================
+  // Estímulo previsto frente a estímulo realizado, cinco dimensiones de cumplimiento y estado global
+  // (catálogo y criterios en public/js/training-stimuli.js; pendientes de validación deportiva)
+  // =====================================================================
+  const CAT = (Stimuli && Stimuli.byId) || {};
+  const CRIT = (Stimuli && Stimuli.CRITERIA) || {};
+  const stimName = id => (CAT[id] ? CAT[id].athlete : id);
+  const THR_STIM = { LT1: 'lt1', VT1: 'lt1', LT2: 'lt2', VT2: 'lt2' };
+  // Sesiones con un objetivo de intensidad (se juzga la intensidad) frente a sesiones con un techo (no pasarse).
+  const TARGET_STIMULI = new Set(['lt1', 'entre_umbrales', 'tempo', 'lt2', 'vo2max', 'capacidad_anaerobica', 'bici_tempo', 'bici_sweet_spot', 'bici_umbral', 'bici_potencia_aerobica', 'bici_anaerobica', 'trail_potencia_subida']);
+  const CEILING_STIMULI = new Set(['recuperacion_activa', 'base_aerobica', 'durabilidad', 'bici_resistencia', 'trail_resistencia_subida', 'trail_durabilidad', 'trail_marcha_pendiente', 'futbol_recuperacion']);
+
+  // Estímulo previsto. Orden: dato estructurado del plan (runflow_meta.stimulus), indicador vinculado, clasificador
+  // existente de la sesión (RunflowInsights.classifySession) traducido al catálogo. No se inventa otro clasificador.
+  function plannedStimulus(workout, discipline) {
+    const out = { main: null, secondary: [], source: null, indicator: null };
+    if (!workout) return out;
+    const metas = Array.isArray(workout.blocks) ? workout.blocks.filter(b => b && b.type === 'runflow_meta') : [];
+    const st = metas.map(b => b.stimulus).find(x => x && CAT[x]);
+    const sec = metas.flatMap(b => (Array.isArray(b.secondary_stimuli) ? b.secondary_stimuli : [])).filter(x => CAT[x]);
+    if (st) return { main: st, secondary: sec, source: 'plan', indicator: null };
+    const target = thresholdTarget(workout);
+    const t = norm([workout.title, workout.session_objective, workout.summary].filter(Boolean).join(' '));
+    if (/rectas|strides|tecnica/.test(t) && !/^rectas|^tecnica/.test(t)) out.secondary.push('velocidad_neuromuscular');
+    if (discipline === 'strength') return { ...out, main: 'fuerza_general', source: 'clasificador' };
+    if (discipline === 'football') return { ...out, main: /recupera|regenera/.test(t) ? 'futbol_recuperacion' : /esprint|sprint|velocidad/.test(t) ? 'futbol_velocidad_maxima' : 'futbol_resistencia_intermitente', source: 'clasificador' };
+    if (discipline === 'ride') {
+      const main = /sweet/.test(t) ? 'bici_sweet_spot' : /umbral|ftp|threshold/.test(t) ? 'bici_umbral' : /vo2|vo₂|potencia aerobica/.test(t) ? 'bici_potencia_aerobica' : /tempo/.test(t) ? 'bici_tempo' : /cadencia/.test(t) ? 'bici_cadencia' : 'bici_resistencia';
+      return { ...out, main, source: 'clasificador', indicator: 'FTP' };
+    }
+    if (target.indicator) return { ...out, main: THR_STIM[target.indicator], source: target.source === 'plan' ? 'plan' : 'texto', indicator: target.indicator };
+    const key = Insights && Insights.classifySession ? Insights.classifySession(workout) : null;
+    if (discipline === 'trail') {
+      const main = key === 'hills' ? 'trail_resistencia_subida' : key === 'vo2' ? 'trail_potencia_subida' : key === 'long' ? 'trail_durabilidad' : 'trail_resistencia_subida';
+      return { ...out, main, source: 'clasificador' };
+    }
+    const MAP = { recovery: 'recuperacion_activa', easy: 'base_aerobica', walkrun: 'base_aerobica', long: 'base_aerobica', tempo: 'tempo', progressive: 'entre_umbrales', threshold: null, vo2: 'vo2max', speed: 'velocidad_neuromuscular', hills: 'trail_fuerza_subida', fartlek: null };
+    const main = key && key in MAP ? MAP[key] : null;
+    if (key === 'long') out.secondary.push('durabilidad');
+    return { ...out, main, source: main ? 'clasificador' : null };
+  }
+
+  const SIGNALS_TEXT = { superior: 'más intensa de lo previsto', inferior: 'menos intensa de lo previsto', mixta: 'con series dentro y fuera de lo previsto', prevista: 'en la intensidad prevista', desconocida: 'sin datos para comprobar la intensidad' };
+
+  // Estímulo observado o probable. Nunca se usa solo el pulso medio, el título ni la zona programada.
+  function observedStimulus(ctx) {
+    const { discipline, planned, exec, thr, act, log, rpeTarget, zones = null, refs = {}, workPower = null, outcome = null } = ctx;
+    const out = { main: null, secondary: [], confidence: null, intensity: 'desconocida', evidence: [], missing: [], conflicts: [], notes: [], fade: false, drift_pct: null, pace_representative: true };
+    const raw = (act && act.raw_summary) || {};
+    const rpe = log ? num(log.rpe) : null;
+    const rpeMax = rpeTarget ? Math.max(...String(rpeTarget).split(/[–-]/).map(Number).filter(Number.isFinite)) : null;
+    const rpeHigh = rpe !== null && rpeMax !== null && rpe > rpeMax;
+    if (rpe !== null) out.evidence.push(`Esfuerzo percibido ${rpe}/10${rpeMax !== null ? ` (previsto hasta ${rpeMax})` : ''}`); else out.missing.push('Valoración del esfuerzo (RPE)');
+    if (!act && !log) { out.missing.push('Actividad del reloj'); return out; }
+    if (!act) out.missing.push('Actividad del reloj: solo hay lo declarado');
+    // Deriva cardiovascular (desacople de Intervals).
+    const dec = num(raw.decoupling ?? raw.icu_decoupling);
+    if (dec !== null) { out.drift_pct = round(dec, 1); out.evidence.push(`Desacople ritmo:pulso ${round(dec, 1)} %`); if (dec > (CRIT.drift_pct || 5)) { out.notes.push('deriva'); out.secondary.push('durabilidad'); } }
+    const hasHr = act && (num(act.avg_hr) !== null || (exec && exec.reps.some(x => num(x.hr) !== null)));
+    if (act && !hasHr) out.missing.push('Frecuencia cardiaca');
+    // Fuerza y fútbol: el estímulo lo define la tarea. El pulso no indica umbrales; en menores no hay referencias de adulto.
+    if (discipline === 'strength' || discipline === 'football') {
+      out.main = planned.main; out.confidence = 'baja';
+      out.intensity = rpe !== null ? (rpeHigh ? 'superior' : 'prevista') : 'desconocida';
+      out.notes.push(discipline === 'strength' ? 'pulso_no_indica' : 'intermitente');
+      out.evidence.push(discipline === 'strength' ? 'Sesión de fuerza: el pulso no se usa para identificar el estímulo' : 'Esfuerzos intermitentes: carga por minutos × RPE, sin umbrales de carrera');
+      return out;
+    }
+    // Trail con mucho desnivel: el ritmo no es representativo.
+    const gainPerKm = act && num(act.distance_m) ? (num(act.elevation_gain_m ?? raw.total_elevation_gain) || 0) / (num(act.distance_m) / 1000) : null;
+    if (discipline === 'trail' && gainPerKm !== null && gainPerKm >= (CRIT.trail_gain_m_per_km || 25)) {
+      out.pace_representative = false;
+      out.evidence.push(`Desnivel ${Math.round(gainPerKm)} m por km: el ritmo no sirve para juzgar la intensidad`);
+      if (raw.gap === undefined && raw.icu_gap === undefined) out.missing.push('Ritmo ajustado por pendiente');
+    }
+    // 1. Series con banda: del plan o de la zona aprobada. Pulso excluido en series cortas.
+    const reps = exec ? exec.reps : [];
+    const shortReps = reps.length && reps.every(x => num(x.duration_s) !== null && num(x.duration_s) < (CRIT.short_rep_s || 120));
+    if (shortReps) { out.notes.push('series_cortas'); out.evidence.push('Series cortas: el pulso tarda en subir y no se usa para juzgar su intensidad'); }
+    const strides = CEILING_STIMULI.has(planned.main) && reps.length && reps.every(x => num(x.duration_s) !== null && num(x.duration_s) <= 30);
+    if (strides) { out.secondary.push('velocidad_neuromuscular'); out.evidence.push(`${reps.length} rectas cortas registradas`); }
+    const measured = strides ? [] : reps.filter(x => ['dentro', 'mas_rapida', 'mas_lenta'].includes(x.status));
+    if (measured.length && out.pace_representative) {
+      const inside = measured.filter(x => x.status === 'dentro').length, fast = measured.filter(x => x.status === 'mas_rapida').length, slow = measured.filter(x => x.status === 'mas_lenta').length;
+      out.intensity = inside === measured.length ? 'prevista' : fast === measured.length ? 'superior' : slow === measured.length ? 'inferior' : 'mixta';
+      out.evidence.push(`${inside} de ${measured.length} series dentro de la banda prevista`);
+      // Pérdida progresiva: cada serie más lenta que la anterior y la última fuera por lenta.
+      const v = reps.map(x => num(x.value)).filter(x => x !== null);
+      if (v.length >= 3 && v.every((x, i) => i === 0 || x > v[i - 1]) && reps[reps.length - 1].status === 'mas_lenta') { out.fade = true; out.notes.push('perdida_progresiva'); out.evidence.push('El ritmo cayó serie a serie'); }
+    } else if ((!reps.length || strides) && act && CEILING_STIMULI.has(planned.main)) {
+      // 2. Sesión continua con techo: ritmo o potencia media frente a LT1 medido o a la zona aprobada.
+      const lt1 = refs.LT1 || refs.VT1;
+      const avgPace = num(act.avg_pace_s_km ?? raw.pace_s_km) || (num(act.distance_m) && num(act.duration_sec) ? num(act.duration_sec) / (num(act.distance_m) / 1000) : null);
+      if (lt1 && lt1.unit === 's_km' && avgPace !== null && out.pace_representative) {
+        const rel = relationTo(avgPace, lt1.value, 's_km');
+        out.evidence.push(`Ritmo medio ${pace(avgPace)}/km frente a ${lt1.indicator} ${pace(lt1.value)}/km (${dayLabel(lt1.effective_date)})`);
+        out.intensity = rel.relation === 'por_encima' ? 'superior' : 'prevista';
+        if (lt1.hr_ppm && num(act.avg_hr) !== null && num(act.avg_hr) > num(lt1.hr_ppm) && rel.relation !== 'por_encima') out.conflicts.push(`El ritmo fue más lento que tu ${lt1.indicator}, pero el pulso medio (${Math.round(num(act.avg_hr))} ppm) superó el de esa referencia (${lt1.hr_ppm} ppm).`);
+      } else if (!lt1) out.missing.push('LT1 medido para situar el rodaje');
+    } else if (reps.length && !measured.length) out.missing.push('Ritmo comparable por serie');
+    if (TARGET_STIMULI.has(planned.main) && thr && thr.applicable && !thr.references_used.length && discipline !== 'ride') out.missing.push(`Una referencia individual válida${planned.indicator ? ` (${planned.indicator})` : ''}`);
+    if (discipline === 'ride' && workPower !== null) {
+      const ftp = refs.FTP;
+      if (ftp) {
+        const pct = Math.round((workPower / num(ftp.value)) * 100);
+        const R2 = CRIT.ride_pct_ftp || {};
+        const cat = pct >= (R2.potencia_aerobica || [106])[0] ? 'bici_potencia_aerobica' : pct >= (R2.umbral || [95])[0] ? 'bici_umbral' : pct >= (R2.sweet_spot || [88])[0] ? 'bici_sweet_spot' : pct >= (R2.tempo || [76])[0] ? 'bici_tempo' : 'bici_resistencia';
+        out.evidence.push(`Potencia media de trabajo ${Math.round(workPower)} W = ${pct} % de tu FTP (${Math.round(num(ftp.value))} W, ${dayLabel(ftp.effective_date)}). Rangos orientativos.`);
+        const order = ['bici_resistencia', 'bici_tempo', 'bici_sweet_spot', 'bici_umbral', 'bici_potencia_aerobica'];
+        if (out.intensity === 'desconocida') out.intensity = cat === planned.main ? 'prevista' : order.indexOf(cat) > order.indexOf(planned.main) ? 'superior' : 'inferior';
+        out.main = cat; out.confidence = 'media'; out.ftp_pct = pct;
+      } else out.missing.push('FTP aceptada');
+    }
+    // 3. Contradicciones: ritmo dentro y esfuerzo mucho más alto, o al revés.
+    if (out.intensity === 'prevista' && rpe !== null && rpeMax !== null && rpe >= rpeMax + 2) out.conflicts.push(`El ritmo fue el previsto, pero valoraste el esfuerzo en ${rpe}/10 (previsto hasta ${rpeMax}).`);
+    // 4. Estímulo principal observado, solo con evidencia.
+    if (!out.main) {
+      if (out.intensity === 'prevista') { out.main = planned.main; out.confidence = thr && thr.references_used.length ? 'alta' : 'media'; }
+      else if (out.intensity === 'superior' || out.intensity === 'inferior') {
+        // ¿Otro umbral? Solo si todas las series caen en la banda aprobada de esa referencia (zona aprobada).
+        const alt = alternativeBand(reps, refs, zones, planned.main);
+        if (alt) { out.main = alt.stimulus; out.alt_indicator = alt.indicator; out.confidence = 'media'; out.evidence.push(alt.text); }
+        else out.main = null;
+      } else if (out.intensity === 'mixta') { out.main = planned.main; out.confidence = 'baja'; }
+    }
+    if (!out.pace_representative && out.intensity === 'desconocida') { out.main = planned.main; out.confidence = 'baja'; }
+    if (out.conflicts.length) { out.confidence = 'baja'; out.main = null; }
+    if (out.intensity === 'desconocida' && !TARGET_STIMULI.has(planned.main) && rpe !== null && !rpeHigh && outcome && outcome.performed !== 'none') { out.main = planned.main; out.confidence = 'baja'; out.intensity = 'prevista_por_rpe'; }
+    if (out.intensity === 'desconocida' && !TARGET_STIMULI.has(planned.main) && rpeHigh) out.intensity = 'posible_superior';
+    for (const s2 of planned.secondary) if (!out.secondary.includes(s2)) out.missing.push(`Evidencia de ${stimName(s2).toLowerCase()}`);
+    out.secondary = [...new Set(out.secondary)];
+    if (!out.confidence && ['prevista', 'superior', 'inferior', 'mixta'].includes(out.intensity)) out.confidence = 'media';
+    return out;
+  }
+  // Banda aprobada de otra referencia: la zona del atleta que contiene esa referencia (p. ej. la zona de LT2).
+  // Zonas de ritmo aprobadas: admite el formato de training_zones (fast_pace/slow_pace «m:ss») y segundos por km.
+  const mmss = v => { if (typeof v === 'number') return v; const m = String(v || '').match(/(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : num(v); };
+  function paceZoneBounds(zones) {
+    const list = zones && Array.isArray(zones.pace) ? zones.pace : [];
+    return list.map(z => { const a = mmss(z.min_pace_sec ?? z.fast_pace ?? z.min), b = mmss(z.max_pace_sec ?? z.slow_pace ?? z.max); return a && b ? { lo: Math.min(a, b), hi: Math.max(a, b) } : null; }).filter(Boolean);
+  }
+  function alternativeBand(reps, refs, zones, plannedMain) {
+    const measured = reps.filter(x => num(x.value) !== null);
+    const bounds = paceZoneBounds(zones);
+    if (!measured.length || !bounds.length) return null;
+    for (const k of ['LT2', 'VT2', 'LT1', 'VT1']) {
+      const r = refs[k]; if (!r || r.unit !== 's_km' || THR_STIM[k] === plannedMain) continue;
+      const z = bounds.find(zz => num(r.value) >= zz.lo && num(r.value) <= zz.hi);
+      if (!z) continue;
+      const { lo, hi } = z;
+      if (measured.every(x => num(x.value) >= lo && num(x.value) <= hi)) return { stimulus: THR_STIM[k], indicator: k, text: `Todas las series quedaron en tu zona aprobada que contiene ${k} (${pace(lo)}–${pace(hi)}/km)` };
+    }
+    return null;
+  }
+
+  // Cinco dimensiones independientes y estado global. Criterios por tipo de sesión (ver docs/INFORMES_ESTIMULOS.md).
+  const STATUS = {
+    verde: { emoji: '🟢', label: 'Objetivo conseguido' },
+    naranja: { emoji: '🟠', label: 'Objetivo parcialmente conseguido' },
+    rojo: { emoji: '🔴', label: 'Objetivo no conseguido' },
+    azul: { emoji: '🔵', label: 'Adaptación o interrupción correcta' },
+    blanco: { emoji: '⚪', label: 'Información insuficiente' },
+  };
+  function complianceDimensions({ planned, observed, exec, outcome, instr, dosePlanned = null }) {
+    const D = {};
+    const realized = exec ? exec.realized : null, plannedReps = exec ? exec.planned : null;
+    const performed = outcome ? outcome.performed : null;
+    D.ejecucion = exec && plannedReps ? { state: realized >= plannedReps ? 'ok' : realized > 0 ? 'parcial' : 'no', text: `${realized} de ${plannedReps} series realizadas` }
+      : outcome ? { state: outcome.status === 'completed' ? 'ok' : ['adapted', 'interrupted', 'partial'].includes(outcome.status) ? 'parcial' : performed === 'none' ? 'no' : 'desconocido', text: Movil.STATUS_LABEL[outcome.status] || 'Sin dato' } : { state: 'desconocido', text: 'Sin dato' };
+    const I = observed.conflicts.length ? 'desconocida' : observed.intensity;
+    D.intensidad = { state: I === 'prevista' ? 'ok' : I === 'prevista_por_rpe' ? 'ok' : I === 'mixta' ? 'parcial' : I === 'superior' || I === 'inferior' ? 'no' : 'desconocido', text: I === 'prevista_por_rpe' ? 'Dentro de lo previsto según tu esfuerzo percibido' : cap(SIGNALS_TEXT[I] || 'sin datos para comprobarla') };
+    if (exec && exec.inside !== null) {
+      const insideS = exec.reps.filter(x => x.status === 'dentro').reduce((s2, x) => s2 + (num(x.duration_s) || 0), 0);
+      const plannedS = num(dosePlanned);
+      D.dosis = { state: exec.inside === exec.planned ? 'ok' : exec.inside > 0 ? 'parcial' : 'no', text: `${minutes(insideS) || '0 min'} dentro de la banda${plannedS ? ` de ${minutes(plannedS)} previstos` : ''}` };
+    } else D.dosis = { state: 'desconocido', text: 'Sin banda con la que medir el trabajo específico' };
+    const followed = outcome ? outcome.instruction_followed : null;
+    D.instrucciones = { state: instr && instr.state === 'cambio_sin_autorizar' ? 'no' : followed === true ? 'ok' : followed === false ? 'no' : 'desconocido', text: outcome && outcome.status === 'interrupted' ? 'Paraste siguiendo las indicaciones' : outcome && outcome.status === 'adapted' ? 'Seguiste la alternativa autorizada' : followed === true ? 'Seguiste las indicaciones' : followed === false ? 'No se siguieron las indicaciones' : 'Por confirmar' };
+    return D;
+  }
+  function statusRules({ planned, observed, dims, outcome, hasData, exec = null }) {
+    const why = [];
+    if (!hasData) return { code: 'blanco', rule: 'sin_datos', why: ['No hay actividad ni valoración.'] };
+    if (outcome && outcome.status === 'interrupted' && dims.instrucciones.state === 'ok') return { code: 'azul', rule: 'interrupcion_correcta', why: ['Interrupción siguiendo la instrucción de parada.'] };
+    if (outcome && outcome.status === 'adapted' && dims.instrucciones.state === 'ok') return { code: 'azul', rule: 'adaptacion_correcta', why: ['Alternativa autorizada ejecutada.'] };
+    if (observed.conflicts.length) return { code: 'blanco', rule: 'datos_contradictorios', why: observed.conflicts };
+    const E = dims.ejecucion.state, I = dims.intensidad.state;
+    if (TARGET_STIMULI.has(planned.main)) {
+      // Objetivo de intensidad: hace falta comprobar la intensidad con una banda o una referencia.
+      if (I === 'desconocido') return { code: 'blanco', rule: 'intensidad_sin_comprobar', why: ['No hay datos para comprobar la intensidad de las series.'] };
+      if (I === 'ok' && E === 'ok') return { code: 'verde', rule: 'intensidad_y_ejecucion', why: ['Series completas y dentro de la banda.'] };
+      if (I === 'ok' || I === 'parcial') {
+        const share = exec && exec.planned ? (exec.inside || 0) / exec.planned : null;
+        const min = CRIT.partial_min_inside_share ?? 0.5;
+        if (E === 'no' || (share !== null && share < min)) return { code: 'rojo', rule: 'poco_trabajo_en_intensidad', why: [`Series dentro de la banda: ${exec ? exec.inside : 0} de ${exec ? exec.planned : '?'} previstas (mínimo configurado ${Math.round(min * 100)} %).`] };
+        return { code: 'naranja', rule: 'parte_del_objetivo', why: ['Parte del trabajo quedó en la intensidad buscada.'] };
+      }
+      return { code: 'rojo', rule: observed.main && observed.main !== planned.main ? 'estimulo_diferente' : 'intensidad_fuera', why: ['Ninguna serie en la intensidad buscada.'] };
+    }
+    if (CEILING_STIMULI.has(planned.main) || ['velocidad_neuromuscular', 'fuerza_general', 'futbol_resistencia_intermitente', 'futbol_velocidad_maxima', 'trail_fuerza_subida'].includes(planned.main) || !planned.main) {
+      if (observed.intensity === 'superior' && observed.confidence !== 'baja') return { code: 'rojo', rule: 'techo_superado', why: ['Intensidad por encima del techo con evidencia medida.'] };
+      if (observed.intensity === 'superior' || observed.intensity === 'posible_superior') return { code: 'blanco', rule: 'solo_esfuerzo_percibido', why: ['Solo el esfuerzo percibido indica que fue más duro.'] };
+      if (E === 'desconocido' || I === 'desconocido') return { code: 'blanco', rule: 'sin_comprobar', why: ['Falta la valoración o una referencia para comprobarla.'] };
+      if (E === 'ok') return { code: 'verde', rule: 'completa_sin_pasarse', why: ['Sesión completa sin pasar el techo previsto.'] };
+      return { code: E === 'parcial' ? 'naranja' : 'rojo', rule: 'incompleta', why: ['Sesión no completada sin una alternativa autorizada.'] };
+    }
+    return { code: 'blanco', rule: 'sin_criterio', why: ['Tipo de sesión sin criterio definido.'] };
+  }
+
+  // Píldora de aprendizaje: la primera pertinente que no se haya mostrado hace poco; el nivel sube con cada vez que
+  // se ha visto. No es obligatoria y no cuenta para el cumplimiento.
+  const LESSON_BY_ID = Object.fromEntries(((LessonsMod && (LessonsMod.ALL_LESSONS || LessonsMod.LESSONS)) || []).map(l => [l.id, l]));
+  function pickPill(candidates, learning = {}) {
+    const recent = new Set(learning.recent || []), seen = learning.seen || {}, done = new Set(learning.done || []);
+    for (const id of [...new Set(candidates)]) {
+      const l = LESSON_BY_ID[id]; if (!l || recent.has(id)) continue;
+      const level = Math.min(3, (seen[id] || 0) + (done.has(id) ? 2 : 1));
+      const levels = l.levels || [l.body ? l.body() : l.sub];
+      return { id, title: l.title, text: levels[Math.min(level, levels.length) - 1], level, lesson: id };
+    }
+    return null;
+  }
+
+  // Texto educativo para el atleta: cuatro preguntas. Nunca afirma una mejora fisiológica por una sola sesión.
+  function sessionStory({ planned, observed, dims, status, exec, outcome, workout, discipline, thr, act }) {
+    const P = planned.main ? CAT[planned.main] : null;
+    const nW = n => ['cero', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez'][n] || String(n);
+    const Q = {};
+    // 1. ¿Qué queríamos trabajar hoy?
+    if (!workout) Q.queriamos = 'Era una actividad libre: no había un objetivo planificado.';
+    else if (!P) Q.queriamos = thr && thr.target && thr.target.ambiguous ? 'Trabajar en una intensidad de umbral. La sesión no indica cuál, así que no lo suponemos.' : 'La sesión no indicaba un estímulo concreto.';
+    else Q.queriamos = `${P.athlete}. ${P.simple}${planned.secondary.length ? ` Además: ${planned.secondary.map(x => stimName(x).toLowerCase()).join(', ')}.` : ''}`;
+    // 2. ¿Qué hemos trabajado realmente?
+    const w = [];
+    const O = observed;
+    const reps = exec ? exec.reps : [];
+    const measured = reps.filter(x => ['dentro', 'mas_rapida', 'mas_lenta'].includes(x.status));
+    const lcFirst = t => String(t).replace(/^./, c => c.toLowerCase());
+    const stopped = outcome && ['interrupted', 'adapted'].includes(outcome.status);
+    if (outcome && outcome.status === 'interrupted') w.push(exec && exec.realized !== null ? `Hiciste ${nW(exec.realized)} de ${nW(exec.planned)} series y paraste.` : 'Empezaste la sesión y paraste antes de terminar.');
+    else if (outcome && outcome.status === 'adapted') w.push(exec && exec.realized !== null ? `Hiciste la alternativa autorizada: ${nW(exec.realized)} de ${nW(exec.planned)} series.` : 'Hiciste la alternativa autorizada en lugar de la sesión original.');
+    if (discipline === 'strength') w.push('Hiciste la sesión de fuerza. En fuerza el pulso alto es normal y no indica el estímulo: lo definen el ejercicio, la carga y la técnica.');
+    else if (discipline === 'football') w.push('Hiciste la sesión con esfuerzos intermitentes. Aquí no usamos umbrales de carrera: contamos los minutos y cómo lo notaste.');
+    else if (O.conflicts.length) w.push(`Los datos no cuadran entre sí. ${O.conflicts[0]} Por eso no sacamos conclusiones sobre la intensidad.`);
+    else if (!O.pace_representative) w.push('Con tanto desnivel el ritmo no sirve para saber la intensidad. Nos fijamos en el esfuerzo que anotaste.');
+    else if (measured.length) {
+      const inside = measured.filter(x => x.status === 'dentro').length;
+      const doneWord = stopped ? (measured.length === 1 ? 'La serie que hiciste quedó' : `Las ${nW(inside)} series que hiciste quedaron`) : (inside === 1 ? 'La serie quedó' : `Las ${nW(inside)} series quedaron`);
+      if (O.intensity === 'prevista') w.push(`${doneWord} dentro de la intensidad prevista.`);
+      else if (O.intensity === 'mixta') {
+        const outs = measured.filter(x => x.status !== 'dentro');
+        const how = outs.every(x => x.status === 'mas_rapida') ? 'más rápida' : outs.every(x => x.status === 'mas_lenta') ? 'más lenta' : null;
+        w.push(`${cap(nW(inside))} de ${nW(measured.length)} series ${inside === 1 ? 'quedó' : 'quedaron'} dentro de la intensidad prevista; ${outs.length === 1 ? `la ${outs[0].n}.ª fue ${how || 'distinta'}` : `${outs.map(x => `la ${x.n}.ª`).join(' y ')} fueron ${how ? how.replace(/a$/, 'as') : 'distintas'}`}.`);
+      }
+      else if (O.intensity === 'superior') w.push(O.main && O.main !== planned.main ? `Fuiste más rápido de lo previsto. Todas las series quedaron en tu zona de ${O.alt_indicator}: el estímulo se pareció más al de ${stimName(O.main).toLowerCase()} que al que buscábamos.` : 'Fuiste más rápido de lo previsto. Con estos datos solo podemos decir que la intensidad fue mayor, no qué otro estímulo trabajaste.');
+      else if (O.intensity === 'inferior') w.push('Fuiste más despacio de lo previsto: la intensidad fue menor que la buscada.');
+      if (O.fade) w.push(`${exec.realized < exec.planned ? `Hiciste ${nW(exec.realized)} de ${nW(exec.planned)} series y el` : 'El'} ritmo fue cayendo serie a serie.`);
+      else if (!stopped && exec && exec.planned && exec.realized < exec.planned) w.push(`Hiciste ${nW(exec.realized)} de ${nW(exec.planned)} series.`);
+      if (O.missing.includes('Frecuencia cardiaca')) w.push('No había pulso: lo hemos leído con el ritmo de cada serie.');
+    } else if (discipline === 'ride' && O.ftp_pct != null) {
+      w.push(`La potencia de trabajo fue el ${O.ftp_pct} % de tu FTP: ${O.intensity === 'prevista' ? `dentro de la franja de ${P ? P.athlete.toLowerCase() : 'lo previsto'}` : O.intensity === 'superior' ? 'por encima de la franja prevista' : 'por debajo de la franja prevista'}.`);
+    } else if (O.intensity === 'prevista') w.push(`Rodaste dentro de lo previsto${O.evidence.some(e => /LT1|VT1/.test(e)) ? ', por debajo de tu primer umbral' : ''}.`);
+    else if (O.intensity === 'superior') w.push('Fuiste más rápido de lo previsto para este día: la intensidad fue mayor que la buscada.');
+    else if (O.intensity === 'prevista_por_rpe') w.push('Lo hiciste con el esfuerzo previsto, según tu valoración.');
+    else if (O.intensity === 'posible_superior') w.push('Lo notaste más duro de lo previsto. Sin otra medida no sabemos si la intensidad fue mayor.');
+    else if (!stopped) w.push(`No tenemos datos suficientes para saber qué intensidad trabajaste${O.missing.length ? ` (falta: ${O.missing.filter(x => !/^Evidencia/.test(x)).slice(0, 2).map(lcFirst).join(' y ')})` : ''}.`);
+    if (O.notes.includes('series_cortas') && discipline !== 'strength' && !O.secondary.includes('velocidad_neuromuscular')) w.push('En series tan cortas el pulso no llega a subir: no lo usamos para juzgarlas.');
+    if (O.notes.includes('deriva')) w.push(`Al final el pulso subió aunque el ritmo se mantuvo (deriva cardiaca del ${String(O.drift_pct).replace('.', ',')} %).`);
+    if (O.secondary.includes('velocidad_neuromuscular') && planned.main !== 'velocidad_neuromuscular') w.push('También hiciste las rectas: un estímulo corto de velocidad.');
+    Q.trabajado = w.join(' ');
+    // 3. ¿Hemos conseguido el objetivo?
+    const S = STATUS[status.code];
+    const reason = {
+      intensidad_y_ejecucion: 'Hiciste todo el trabajo en la intensidad buscada.',
+      parte_del_objetivo: 'Parte del trabajo quedó en la intensidad buscada.',
+      estimulo_diferente: 'El trabajo se hizo, pero en otra intensidad: el estímulo fue distinto del buscado.',
+      intensidad_fuera: 'El trabajo no quedó en la intensidad buscada.',
+      poco_trabajo_en_intensidad: 'Solo una parte pequeña del trabajo previsto quedó en la intensidad buscada.',
+      techo_superado: 'La sesión pedía ir suave y la intensidad fue mayor.',
+      completa_sin_pasarse: 'Hiciste la sesión sin pasarte de la intensidad prevista.',
+      incompleta: 'La sesión quedó a medias sin una alternativa autorizada.',
+      interrupcion_correcta: 'Parar era lo indicado. No hay que recuperar lo que faltó.',
+      adaptacion_correcta: 'Cambiar a la alternativa autorizada era una opción válida y la cumpliste.',
+      datos_contradictorios: 'Los datos se contradicen y no permiten saberlo.',
+      intensidad_sin_comprobar: 'Sin datos de intensidad no podemos comprobarlo.',
+      solo_esfuerzo_percibido: 'Solo tenemos tu sensación de esfuerzo: no basta para decidirlo.',
+      sin_comprobar: 'Falta información para comprobarlo.',
+      sin_datos: 'Todavía no hay actividad ni valoración.',
+      sin_criterio: 'Este tipo de sesión aún no tiene un criterio definido.',
+    }[status.rule] || '';
+    const complete = exec && exec.planned && exec.realized >= exec.planned;
+    Q.conseguido = `${S.label}. ${reason}${status.code === 'rojo' && complete ? ' Completar la sesión no basta si la intensidad no fue la buscada.' : ''}${status.code === 'verde' && O.confidence === 'baja' ? ' Lo decimos con pocos datos: tómalo con prudencia.' : ''}`;
+    // 4. ¿Qué puedo aprender?
+    const L = [];
+    if (status.rule === 'interrupcion_correcta') L.push('Saber parar a tiempo también es entrenar bien.');
+    else if (status.rule === 'adaptacion_correcta') L.push('Adaptar la sesión con la alternativa prevista protege la semana.');
+    else if (O.conflicts.length) L.push('Si el ritmo y tus sensaciones no coinciden, anótalo: tu entrenador lo tendrá en cuenta.');
+    else if (O.fade) L.push('Empezar un poco más controlado ayuda a mantener el ritmo hasta la última serie.');
+    else if (O.intensity === 'superior' && planned.main === 'lt1') L.push('En una sesión de primer umbral, ir más rápido no suma más: cambia el estímulo y añade fatiga.');
+    else if (O.intensity === 'superior' && CEILING_STIMULI.has(planned.main)) L.push('En los días suaves, ir más rápido no suma más: cambia el estímulo y añade fatiga.');
+    else if (O.intensity === 'superior') L.push('Más intenso no es mejor: cada sesión busca un estímulo concreto.');
+    else if (O.intensity === 'mixta' && measured.some(x => x.status === 'mas_rapida')) L.push('Regular el ritmo desde la primera serie ayuda a que todas queden dentro de lo previsto.');
+    else if (O.intensity === 'mixta') L.push('Si las últimas series se hacen muy cuesta arriba, empezar un poco más controlado suele ayudar.');
+    else if (O.intensity === 'inferior') L.push('Si el ritmo previsto se te hace muy difícil, coméntalo: quizá tu referencia necesite una revisión.');
+    else if (O.notes.includes('deriva')) L.push('En las tiradas largas, beber y empezar tranquilo ayuda a que el pulso no se dispare al final.');
+    else if (discipline === 'strength') L.push('La fuerza te ayuda a correr mejor y a lesionarte menos, aunque el reloj no lo muestre el mismo día.');
+    else if (!O.pace_representative) L.push('En subida, caminar a tiempo puede ser la forma más eficaz de avanzar.');
+    else if (status.code === 'blanco') L.push('Cuantos más datos registres (reloj, esfuerzo y sensaciones), mejor podremos leer tus sesiones.');
+    else if (status.code === 'verde') L.push('Repetir sesiones así, semana tras semana, es lo que produce la mejora.');
+    if (P && TARGET_STIMULI.has(planned.main) && !['interrupcion_correcta', 'adaptacion_correcta'].includes(status.rule)) L.push('Una sesión da un estímulo; la mejora se comprueba con el tiempo, en tus informes mensuales.');
+    Q.aprender = L.join(' ') || 'Anota cómo te levantas mañana: ayuda a leer la respuesta a esta sesión.';
+    return Q;
+  }
+  // Frases que nunca pueden salir en un informe de sesión (mejora fisiológica atribuida a una sola sesión).
+  const FORBIDDEN_SESSION = [/has mejorado tu/i, /hoy has mejorado/i, /has aumentado tu (lt1|lt2|vo2|umbral)/i, /has ganado un \d/i, /mejorado tu (vo₂|vo2|econom|umbral|lt)/i];
+
+  function pillCandidates({ planned, observed, status, discipline, outcome }) {
+    const c = [];
+    if (status.rule === 'interrupcion_correcta') c.push('saber-parar');
+    if (observed.notes.includes('deriva')) c.push('deriva-cardiaca');
+    if (observed.fade) c.push('no-todas-al-maximo', 'recuperar-entre-series');
+    if (observed.intensity === 'superior' && ['lt1', 'base_aerobica', 'recuperacion_activa', 'durabilidad'].includes(planned.main)) c.push('por-que-despacio');
+    if (observed.main === 'lt2' && planned.main !== 'lt2') c.push('que-es-lt2');
+    if (!observed.pace_representative) c.push('caminar-en-subida');
+    if (discipline === 'strength') c.push('fuerza-para-correr');
+    const P = planned.main ? CAT[planned.main] : null;
+    if (P && status.code !== 'blanco') c.push(...(P.lessons || []));
+    return c;
+  }
+
   // ---------- Sesión ----------
   // input: { athlete, workout, activities, log (sin nota privada), reflection (vista del entrenador), blocks (sessionBlockAnalysis),
   //          observations, previous: { date, summary } | null, cutoff, today }
@@ -774,6 +1104,40 @@
     av.lesson = thr.applicable && (thr.intent === 'umbral' || thr.target.indicator) ? { id: 'umbrales', title: '¿Qué significan LT1 y LT2?' } : null;
     if (thr.applicable) av.details.push({ q: '¿Qué significan LT1 y LT2?', a: 'Son dos referencias de intensidad obtenidas en una prueba de lactato. La primera ayuda a situar los esfuerzos suaves. La segunda orienta el trabajo sostenido más exigente. Una sesión cerca de una referencia no la vuelve a medir.' });
 
+    // 8. Estímulo previsto frente a realizado, cumplimiento en cinco dimensiones y estado global.
+    const plannedSt = plannedStimulus(workout, discipline);
+    const workPower = discipline === 'ride' && act ? (num(act.raw_summary && (act.raw_summary.icu_work_watts ?? act.raw_summary.icu_average_watts ?? act.raw_summary.average_watts))) : null;
+    const observedSt = observedStimulus({ discipline, planned: plannedSt, exec, thr, act, log, rpeTarget, zones: input.zones || null, refs, workPower, outcome });
+    const dims = complianceDimensions({ planned: plannedSt, observed: observedSt, exec, outcome, instr, dosePlanned: planned_total(blocks) });
+    const hasData = Boolean(act || log || (outcome && outcome.performed === 'none'));
+    const status = workout ? statusRules({ planned: plannedSt, observed: observedSt, dims, outcome, hasData, exec }) : { code: 'blanco', rule: 'sin_criterio', why: ['Actividad libre sin objetivo.'] };
+    if (outcome && outcome.performed === 'none' && status.code !== 'azul') Object.assign(status, { code: 'rojo', rule: 'incompleta', why: ['Sesión no realizada.'] });
+    dims.objetivo = { state: { verde: 'ok', naranja: 'parcial', rojo: 'no', azul: 'adaptado', blanco: 'desconocido' }[status.code], text: STATUS[status.code].label };
+    const story = sessionStory({ planned: plannedSt, observed: observedSt, dims, status, exec, outcome, workout, discipline, thr, act });
+    av.status = { code: status.code, emoji: STATUS[status.code].emoji, label: STATUS[status.code].label };
+    av.questions = [
+      { id: 'queriamos', q: '¿Qué queríamos trabajar hoy?', a: story.queriamos },
+      { id: 'trabajado', q: '¿Qué hemos trabajado realmente?', a: story.trabajado },
+      { id: 'conseguido', q: '¿Hemos conseguido el objetivo?', a: story.conseguido },
+      { id: 'aprender', q: '¿Qué puedo aprender de este entrenamiento?', a: story.aprender },
+    ];
+    av.stimulus = { planned: plannedSt.main ? { id: plannedSt.main, name: stimName(plannedSt.main) } : null, observed: observedSt.main ? { id: observedSt.main, name: stimName(observedSt.main) } : null };
+    if (plannedSt.main && CAT[plannedSt.main]) av.details.unshift({ q: `¿Para qué sirve ${CAT[plannedSt.main].athlete.toLowerCase()}?`, a: `${CAT[plannedSt.main].purpose} Con semanas de trabajo parecido suele traer: ${CAT[plannedSt.main].adaptations.join('; ').toLowerCase()}. Una sola sesión no lo consigue por sí misma.` });
+    av.pill = pickPill(pillCandidates({ planned: plannedSt, observed: observedSt, status, discipline, outcome }), input.learning || {});
+    av.idea = story.aprender;
+    if (discipline !== 'strength' && discipline !== 'football' && plannedSt.main) av.lesson = av.pill ? { id: av.pill.id, title: av.pill.title } : av.lesson;
+    annex.stimulus = { planned: { ...plannedSt, technical: plannedSt.main && CAT[plannedSt.main] ? CAT[plannedSt.main].technical : null }, observed: { ...observedSt, technical: observedSt.main && CAT[observedSt.main] ? CAT[observedSt.main].technical : null }, match: plannedSt.main && observedSt.main ? (plannedSt.main === observedSt.main ? 'coincide' : 'distinto') : 'sin_determinar' };
+    annex.compliance = { dimensions: dims, status: status.code, rule: status.rule, why: status.why, criteria_version: CRIT.version || null, validated: CRIT.validated === true };
+    if (observedSt.conflicts.length) annex.conflicts.push(...observedSt.conflicts);
+    annex.review_criteria.push('Criterios de estímulo y de estado pendientes de validación deportiva (docs/INFORMES_ESTIMULOS.md).');
+    if (previous && previous.conditions && act) {
+      const cur = { temp_c: num(act.raw_summary && (act.raw_summary.average_temp ?? act.raw_summary.icu_average_temp)), elevation_m: num(act.elevation_gain_m ?? (act.raw_summary && act.raw_summary.total_elevation_gain)), surface: (act.raw_summary && act.raw_summary.surface) || null };
+      const diffs = [];
+      if (cur.temp_c !== null && num(previous.conditions.temp_c) !== null && Math.abs(cur.temp_c - num(previous.conditions.temp_c)) >= 5) diffs.push(`temperatura ${Math.round(num(previous.conditions.temp_c))} °C frente a ${Math.round(cur.temp_c)} °C`);
+      if (cur.elevation_m !== null && num(previous.conditions.elevation_m) !== null && Math.abs(cur.elevation_m - num(previous.conditions.elevation_m)) >= 50) diffs.push(`desnivel ${Math.round(num(previous.conditions.elevation_m))} m frente a ${Math.round(cur.elevation_m)} m`);
+      if (cur.surface && previous.conditions.surface && cur.surface !== previous.conditions.surface) diffs.push(`superficie ${previous.conditions.surface} frente a ${cur.surface}`);
+      if (diffs.length) { const qw = av.questions.find(x => x.id === 'trabajado'); qw.a += ` Frente a la sesión del ${dayLabel(previous.date)} parece mejor, pero las condiciones fueron distintas (${diffs.join('; ')}): no es una mejora comprobada.`; const sec = av.sections.find(x => x.id === 'cambio'); sec.text = `Frente a la sesión equivalente del ${dayLabel(previous.date)}: ${previous.text} Pero las condiciones fueron distintas (${diffs.join('; ')}): la comparación no es directa y no indica una mejora. Una sola sesión no demuestra una adaptación.`; annex.method.push(`Comparación con condiciones distintas: ${diffs.join('; ')}.`); }
+    }
     annex.method.push(`Bloques: ${blocks && blocks.segmentation ? blocks.segmentation : 'sin segmentación'}; rango inclusivo; sin serie temporal no se calculan minutos en zona.`);
     annex.method.push('Referencias aplicadas: las vigentes en la fecha de la sesión, nunca posteriores.');
     annex.review_criteria.push('Comprobar que el texto para el atleta no promete cambios de calendario ni habla en nombre del entrenador.');
@@ -787,6 +1151,79 @@
   function planned_total(blocks) { const w = (blocks && blocks.blocks || []).filter(b => b.kind === 'work' && b.planned_duration_seconds); return w.length ? w.reduce((s, b) => s + b.planned_duration_seconds, 0) : null; }
   const cap = s => String(s || '').replace(/^./, c => c.toUpperCase());
   const FEELING = { muy_bien: 'Muy bien', bien: 'Bien', normal: 'Normal', regular: 'Regular', mal: 'Mal' };
+
+  // ---------- «¿Qué hemos trabajado?» (semana y mes) ----------
+  // Cada sesión cuenta una vez, por su estímulo principal; los secundarios se listan aparte y no se suman. Se
+  // distinguen: número de sesiones, duración de las sesiones (no es tiempo en zona), tiempo medido en zona (solo si
+  // hay registro continuo) y estímulo probable (solo si hay un informe de sesión con evidencia).
+  const WORK_GROUPS = [
+    ['suave', 'Base y recuperación', ['recuperacion_activa', 'base_aerobica', 'bici_resistencia', 'futbol_recuperacion', 'trail_marcha_pendiente', 'descarga']],
+    ['lt1', 'Hacia tu primer umbral (LT1)', ['lt1']],
+    ['entre', 'Entre umbrales y tempo', ['entre_umbrales', 'tempo', 'bici_tempo']],
+    ['lt2', 'Hacia tu segundo umbral (LT2)', ['lt2', 'bici_umbral', 'bici_sweet_spot']],
+    ['vo2', 'VO₂máx', ['vo2max', 'bici_potencia_aerobica', 'trail_potencia_subida']],
+    ['anaerobico', 'Anaeróbico', ['capacidad_anaerobica', 'potencia_anaerobica', 'bici_anaerobica', 'futbol_rsa']],
+    ['fuerza', 'Fuerza', ['fuerza_general', 'fuerza_maxima', 'fuerza_resistencia', 'fuerza_explosiva', 'potencia', 'pliometria', 'estabilidad_control_motor', 'preventivo_estructural']],
+    ['neuromuscular', 'Velocidad y neuromuscular', ['velocidad_neuromuscular', 'economia_carrera', 'futbol_aceleracion', 'futbol_velocidad_maxima']],
+    ['especifico', 'Específico de tu deporte', ['durabilidad', 'trail_resistencia_subida', 'trail_fuerza_subida', 'trail_excentrica_bajada', 'trail_tecnica_subida', 'trail_tecnica_bajada', 'trail_durabilidad', 'bici_cadencia', 'bici_fuerza_especifica', 'futbol_frenada', 'futbol_cambios_direccion', 'futbol_agilidad_reactiva', 'futbol_resistencia_intermitente', 'futbol_fuerza_potencia']],
+  ];
+  const groupOf = id => (WORK_GROUPS.find(g => g[2].includes(id)) || ['otro', 'Otras sesiones'])[0];
+  const GROUP_LABEL = Object.fromEntries([...WORK_GROUPS.map(g => [g[0], g[1]]), ['otro', 'Otras sesiones']]);
+  // items: [{ workout, outcome, session_report: { stimulus, status } | null }], zone_minutes: { dominio: min } | null
+  function workedSummary({ workouts = [], today, reflections = {}, session_reports = {}, zone_minutes = null, discipline = null, deload = null }) {
+    const groups = {};
+    const deviations = [];
+    const secondary = {};
+    let probable = 0, sessions = 0;
+    for (const w of workouts) {
+      if (Movil.isRestWorkout(w)) continue;
+      const d = disciplineOf(w.sport, w.title);
+      if (discipline && d !== discipline && !(discipline === 'run' && d === 'strength')) continue;
+      const p = plannedStimulus(w, d);
+      const o = Movil.sessionOutcome(w, { today, reflection: reflections[w.id] || null });
+      const g = groupOf(p.main);
+      const G = groups[g] || (groups[g] = { group: g, label: GROUP_LABEL[g], planned: 0, done: 0, minutes: 0, probable: {} });
+      G.planned += 1; sessions += 1;
+      const done = ['completed', 'adapted', 'partial', 'interrupted'].includes(o.status);
+      if (done) {
+        G.done += 1;
+        const min = w.actual && num(w.actual.duration_min) !== null ? num(w.actual.duration_min) : w.manual_log && num(w.manual_log.actual_duration_min);
+        if (min !== null && min !== undefined) G.minutes += Math.round(min);
+      }
+      for (const s2 of p.secondary) secondary[s2] = (secondary[s2] || 0) + (done ? 1 : 0);
+      const sr = session_reports[w.id];
+      if (sr && sr.stimulus && sr.stimulus.observed) {
+        probable += 1;
+        const om = sr.stimulus.observed.main;
+        if (om) G.probable[om] = (G.probable[om] || 0) + 1;
+        if (om && p.main && om !== p.main) deviations.push({ workout_id: w.id, date: iso(w.workout_date), title: w.title, planned: p.main, observed: om, text: `${cap(new Intl.DateTimeFormat('es-ES', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso(w.workout_date)}T12:00:00Z`)))}: ${w.title || 'la sesión'} buscaba ${stimName(p.main).toLowerCase()} y se pareció más a ${stimName(om).toLowerCase()}.` });
+        else if (p.main && sr.stimulus.observed.intensity === 'superior') deviations.push({ workout_id: w.id, date: iso(w.workout_date), title: w.title, planned: p.main, observed: null, text: `${cap(new Intl.DateTimeFormat('es-ES', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso(w.workout_date)}T12:00:00Z`)))}: ${w.title || 'la sesión'} fue más intensa de lo previsto.` });
+      } else if (!done && ['skipped'].includes(o.status)) deviations.push({ workout_id: w.id, date: iso(w.workout_date), title: w.title, planned: p.main, observed: null, text: `${w.title || 'Una sesión'} no se hizo.` });
+    }
+    const order = WORK_GROUPS.map(g => g[0]).concat('otro');
+    const rows = order.filter(k => groups[k]).map(k => { const G = groups[k]; return { label: G.label, value: `${G.done} de ${G.planned} ${G.planned === 1 ? 'sesión' : 'sesiones'}`, note: G.minutes ? `${minutes(G.minutes * 60)} de sesión (no es tiempo en zona)` : null, group: k, planned: G.planned, done: G.done, minutes: G.minutes }; });
+    const sec = Object.entries(secondary).filter(([, n]) => n).map(([id, n]) => ({ label: `Además: ${stimName(id).toLowerCase()}`, value: `${n} ${n === 1 ? 'vez' : 'veces'}`, note: 'Dentro de sesiones ya contadas arriba' }));
+    const ZN = { rec: 'Recuperación', aer: 'Aeróbico', tempo: 'Tempo', thr: 'Umbral', vo2: 'VO₂máx', speed: 'Velocidad' };
+    const zrows = zone_minutes ? Object.entries(zone_minutes).filter(([, v]) => num(v)).map(([k, v]) => ({ label: `${ZN[k] || k} (medido)`, value: `${Math.round(num(v))} min` })) : [];
+    const texts = [];
+    if (deload) texts.push(deload.text);
+    texts.push(probable ? `El estímulo probable está analizado en ${probable} de ${sessions} sesiones; el resto se cuenta por lo que estaba previsto.` : 'Cada sesión se cuenta por lo que estaba previsto: todavía no hay análisis de estímulo de estas sesiones.');
+    texts.push(zrows.length ? 'El tiempo medido por zonas viene del registro continuo del reloj.' : 'Sin registro continuo no mostramos minutos en cada zona: la duración de una sesión no es tiempo en zona.');
+    return { rows: [...rows, ...sec, ...zrows], deviations, text: texts.join(' '), sessions, probable, groups, deload: deload || null };
+  }
+  function deloadInfo(week, previous) {
+    const t = norm(`${week.week_type || ''} ${week.phase || ''} ${week.name || ''}`);
+    if (!/descarga|deload|recupera/.test(t)) return null;
+    const cur = (week.workouts || []).reduce((s2, w) => s2 + (w.actual && num(w.actual.duration_min) !== null ? num(w.actual.duration_min) : w.manual_log && num(w.manual_log.actual_duration_min) || 0), 0);
+    const prev = previous && num(previous.minutes);
+    const pct = prev ? Math.round((1 - cur / prev) * 100) : null;
+    const planned = num(week.planned_load_change_pct);
+    // Tolerancia de trabajo (configurable en CRITERIA.deload_tolerance_pts, pendiente de validación): ±10 puntos.
+    const tol = CRIT.deload_tolerance_pts ?? 10;
+    const ok = pct !== null && planned !== null ? Math.abs(pct - Math.abs(planned)) <= tol : null;
+    const text = pct === null ? 'Semana de descarga: menos carga para asimilar el trabajo anterior.' : `Semana de descarga: ${Math.round(cur)} min frente a ${Math.round(prev)} la semana anterior (${pct} % menos${planned !== null ? `; previsto ${Math.abs(planned)} % menos` : ''}). Bajar la carga a propósito ayuda a asimilar el trabajo, no es perder forma.`;
+    return { minutes: Math.round(cur), previous_minutes: prev, reduction_pct: pct, planned_pct: planned, done_as_planned: ok, text };
+  }
 
   // ---------- Semana ----------
   // input: { athlete, week: { week_start, title, workouts (decoradas) }, unplanned, reflections, next_week_published, today, cutoff }
@@ -807,6 +1244,16 @@
       return { label: `${cap(new Intl.DateTimeFormat('es-ES', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso(w.workout_date)}T12:00:00Z`)))} · ${w.title || 'Sesión'}`, value: min !== null ? `${Math.round(min)} min` : Movil.STATUS_LABEL[o.status], note: [Movil.STATUS_LABEL[o.status], legs !== null ? `Exigencia de piernas ${legs}/5` : null, Movil.sessionFacts(w).optional ? 'Opcional' : null].filter(Boolean).join(' · '), status: o.status };
     });
     const totalMin = bal.sports.reduce((s, b) => s + b.minutes, 0);
+    const deload = deloadInfo(week, input.previous_week || null);
+    const wk = workedSummary({ workouts: week.workouts || [], today, reflections, session_reports: input.session_reports || {}, zone_minutes: input.zone_minutes || null, deload });
+    av.worked = { title: '¿Qué hemos trabajado?', rows: wk.rows, deviations: wk.deviations.map(x => x.text), text: wk.text };
+    av.sections.push({ id: 'trabajado_periodo', title: '¿Qué hemos trabajado?', rows: [...wk.rows, ...wk.deviations.map(x => ({ label: 'Diferencia con el plan', value: '', note: x.text }))], text: wk.text });
+    if (deload) {
+      av.kicker = 'Semana de descarga';
+      if (deload.done_as_planned) av.status = { code: 'verde', emoji: STATUS.verde.emoji, label: 'Descarga bien hecha' };
+      av.pill = pickPill(['por-que-descarga'], input.learning || {});
+      r.coach_annex.method.push(`Descarga: ${deload.text}`);
+    }
     av.sections.push({ id: 'hecho', title: 'Qué hiciste', rows: [...rows, { label: 'Tiempo total registrado', value: minutes(totalMin * 60) || '0 min' }] });
     av.sections.push({ id: 'deporte', title: 'Por deporte', rows: bal.sports.map(b => ({ label: DISCIPLINE_LABEL[b.discipline], value: `${b.minutes} min`, note: [b.km ? `${b.km} km` : null, b.elevation_m ? `${b.elevation_m} m+` : null, b.load !== null ? `carga ${b.load} (${b.load_coverage} con dato)` : 'sin dato de carga'].filter(Boolean).join(' · ') })).concat(bal.walk_min ? [{ label: 'Andando / corriendo', value: `${bal.walk_min} / ${bal.run_min} min` }] : []) });
     // Señal de tolerancia: una coincidencia aislada es solo una observación.
@@ -814,14 +1261,15 @@
     const highRpe = (week.workouts || []).filter(w => w.manual_log && num(w.manual_log.rpe) !== null && Movil.sessionFacts(w).rpe_target && num(w.manual_log.rpe) > Math.max(...String(Movil.sessionFacts(w).rpe_target).split(/[–-]/).map(Number).filter(Number.isFinite)));
     const learn = highRpe.length ? `El ${highRpe.map(w => new Intl.DateTimeFormat('es-ES', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso(w.workout_date)}T12:00:00Z`))).join(' y el ')} valoraste el esfuerzo por encima de lo previsto. Es una observación para seguir, no una conclusión.`
       : heavyLegs.length ? `Anotaste las piernas cargadas después de ${heavyLegs.map(w => w.title).join(' y ')}. Si se repite, tu entrenador lo tendrá en cuenta.` : 'Sin señales que destacar esta semana.';
-    av.idea = learn;
+    av.idea = deload && deload.done_as_planned && /^Sin señales/.test(learn) ? 'Bajar la carga a propósito es parte del plan: el cuerpo asimila el trabajo de las semanas anteriores.' : learn;
     av.sections.push({ id: 'aprendimos', title: 'Lo que aprendimos', text: learn, learn: true });
     av.details.push({ q: '¿Qué toca ahora?', a: next_week_published ? 'La siguiente semana ya está publicada. La tienes en Semana.' : 'La siguiente semana está pendiente de publicar. Podrás verla en Semana cuando tu entrenador la publique.' });
     if (c.unconfirmed) { r.coach_annex.pending_data.push(`${c.unconfirmed} sesión(es) por confirmar`); av.pending.push({ kind: 'confirmar', text: `${c.unconfirmed === 1 ? 'Una sesión' : `${c.unconfirmed} sesiones`} por confirmar` }); }
     r.coach_annex.method.push('Opcionales: cuentan en la carga si se hicieron; su omisión no penaliza. Una reserva no acredita asistencia.');
     r.coach_annex.method.push(`Cobertura de carga: ${bal.load_coverage || 'sin actividades'}.`);
     r.metrics = { balance: bal };
-    r.sources = { workouts: (week.workouts || []).map(w => [w.id, w.execution_status, w.manual_log && w.manual_log.rpe, w.actual && w.actual.duration_min]), unplanned: unplanned.map(a => a.intervals_activity_id || a.id), reflections: Object.keys(reflections).sort().map(k => [k, reflections[k] && reflections[k].legs_load, reflections[k] && reflections[k].plan_variant]), next_week_published };
+    r.coach_annex.worked = wk;
+    r.sources = { worked: wk.rows.map(x => [x.label, x.value]).concat(wk.deviations.map(x => [x.workout_id, x.observed])), workouts: (week.workouts || []).map(w => [w.id, w.execution_status, w.manual_log && w.manual_log.rpe, w.actual && w.actual.duration_min]), unplanned: unplanned.map(a => a.intervals_activity_id || a.id), reflections: Object.keys(reflections).sort().map(k => [k, reflections[k] && reflections[k].legs_load, reflections[k] && reflections[k].plan_variant]), next_week_published };
     r.source_fingerprint = fingerprint(r.sources);
     r.generation_status = 'completo';
     return r;
@@ -936,7 +1384,15 @@
     if (!compared.length) r.coach_annex.review_criteria.push('Sin evaluación nueva: valorar revisar pruebas previas, aprovechar un rodaje comparable o proponer un protocolo. No se programan tests máximos automáticamente.');
     r.coach_annex.review_criteria.push('Los informes no actualizan zonas ni referencias: cualquier cambio lo decide el entrenador aparte.');
     if (activities_in_month !== null) r.coach_annex.method.push(`Actividades del mes usadas: ${activities_in_month}.`);
-    r.sources = { acts: input.activity_ids || null, obs: obs.filter(o => o.discipline === discipline).map(o => [o.id, o.indicator, o.value, o.effective_date, o.status, o.quality || 'valida', o.method || null, o.protocol || null]), eff: [eff.current && eff.current.pace_s_km, eff.previous && eff.previous.pace_s_km], est: [est.current && est.current.pace_s_km, est.previous && est.previous.pace_s_km] };
+    // «¿Qué hemos trabajado?» del mes: sesiones publicadas de esta disciplina (en carrera, también la fuerza).
+    let wkM = null;
+    if (Array.isArray(input.workouts)) {
+      wkM = workedSummary({ workouts: input.workouts, today: input.today || String(input.cutoff || '').slice(0, 10), reflections: input.reflections || {}, session_reports: input.session_reports || {}, zone_minutes: input.zone_minutes || null, discipline });
+      av.worked = { title: '¿Qué hemos trabajado?', rows: wkM.rows, deviations: wkM.deviations.map(x => x.text), text: wkM.text };
+      av.sections.push({ id: 'trabajado_periodo', title: '¿Qué hemos trabajado?', rows: [...wkM.rows, ...wkM.deviations.map(x => ({ label: 'Diferencia con el plan', value: '', note: x.text }))], text: wkM.text });
+      r.coach_annex.worked = wkM;
+    }
+    r.sources = { worked: wkM ? wkM.rows.map(x => [x.label, x.value]).concat(wkM.deviations.map(x => [x.workout_id, x.observed])) : null, acts: input.activity_ids || null, obs: obs.filter(o => o.discipline === discipline).map(o => [o.id, o.indicator, o.value, o.effective_date, o.status, o.quality || 'valida', o.method || null, o.protocol || null]), eff: [eff.current && eff.current.pace_s_km, eff.previous && eff.previous.pace_s_km], est: [est.current && est.current.pace_s_km, est.previous && est.previous.pace_s_km] };
     r.source_fingerprint = fingerprint(r.sources);
     r.generation_status = r.missing.length ? 'parcial' : 'completo';
     return r;
@@ -1009,7 +1465,7 @@
   // =====================================================================
   // Vista del atleta: lista cerrada de campos (nada del anexo del entrenador)
   // =====================================================================
-  const ATHLETE_FIELDS = ['headline', 'summary', 'facts', 'idea', 'sections', 'details', 'lesson', 'kicker', 'history', 'share'];
+  const ATHLETE_FIELDS = ['headline', 'summary', 'facts', 'idea', 'sections', 'details', 'lesson', 'kicker', 'history', 'share', 'status', 'questions', 'pill', 'stimulus', 'worked'];
   function athleteView(report, edits = null, meta = {}) {
     const v = report && report.athlete_view ? report.athlete_view : {};
     const out = {};
@@ -1019,7 +1475,7 @@
   }
   // Textos que ve el atleta: lo que se compara con los cálculos en las pruebas de integración.
   function athleteTexts(view) {
-    const parts = [view.kicker, view.headline, view.summary, view.idea, ...(view.facts || []).flat(), ...(view.sections || []).flatMap(s => [s.title, s.text, s.range, s.from, s.to, s.tag, ...(s.rows || []).flatMap(r => [r.label, r.value, r.note]), ...(s.reps || []).flatMap(r => [r.value, r.duration, r.hr])]), ...(view.details || []).flatMap(d => [d.q, d.a])];
+    const parts = [view.kicker, view.headline, view.summary, view.idea, view.status && view.status.label, ...(view.questions || []).flatMap(x => [x.q, x.a]), view.pill && view.pill.title, view.pill && view.pill.text, ...((view.worked && view.worked.rows) || []).flatMap(x => [x.label, x.value, x.note]), view.worked && view.worked.text, ...(view.facts || []).flat(), ...(view.sections || []).flatMap(s => [s.title, s.text, s.range, s.from, s.to, s.tag, ...(s.rows || []).flatMap(r => [r.label, r.value, r.note]), ...(s.reps || []).flatMap(r => [r.value, r.duration, r.hr])]), ...(view.details || []).flatMap(d => [d.q, d.a])];
     return parts.filter(x => x !== null && x !== undefined && x !== '').map(String).join('\n');
   }
 
@@ -1027,8 +1483,8 @@
   return {
     ALGORITHM_VERSION, INDICATORS, DISCIPLINE_LABEL, TYPE_LABEL, OBJECTIVE_LABEL, REASON_TEXT,
     disciplineOf, validateObservation, referenceAt, referencesAt, comparable, compareObservations,
-    blockExecution, signalCoverage, instructionOutcome, planIntent, thresholdTarget, relationTo, thresholdReading,
-    weekBalance, periodIndices, activityLocalDate, monthBounds, prevMonth, monday, isClosed,
+    blockExecution, signalCoverage, instructionOutcome, planIntent, thresholdTarget, relationTo, thresholdReading, plannedStimulus, observedStimulus, complianceDimensions, statusRules, sessionStory, pickPill, pillCandidates, STATUS, FORBIDDEN_SESSION, TARGET_STIMULI, CEILING_STIMULI,
+    weekBalance, workedSummary, deloadInfo, paceZoneBounds, periodIndices, activityLocalDate, monthBounds, prevMonth, monday, isClosed,
     indicatorMonth, seriesMonth, monthHistory, objectiveStatus,
     buildSessionReport, buildWeekReport, buildMonthReport, buildBlockReport, buildSeasonReport,
     athleteView, athleteTexts, reportKey, fingerprint, stableStringify, pace, minutes, dayLabel, monthLabel, addDays,

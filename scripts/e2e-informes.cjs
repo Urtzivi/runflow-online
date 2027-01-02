@@ -67,7 +67,7 @@ async function main() {
         record(key, 0, `${type}: sin aviso antes de aprobar, uno después`, before === 0 && after === 1);
         const mine = await call(`u-${key}`, 'GET', `/api/athlete/reports/${id}`);
         record(key, 0, `${type}: el atleta ve solo su versión publicada`, mine.report && !JSON.stringify(mine).includes('coach_annex'));
-        examples[key].informes.push({ tipo: type, revision_entrenador: { estado: [pub.report.review_status, pub.report.publication_status], hechos: pub.report.evidence.map(e => `${e.kind} · ${e.text} (${e.source})`), alertas: pub.report.coach_annex.alerts, datos_que_faltan: pub.report.missing.map(m => `${m.field}: ${m.reason}`).concat(pub.report.coach_annex.pending_data), metodo: pub.report.coach_annex.method, que_revisar: pub.report.coach_annex.review_criteria, referencias: pub.report.threshold ? pub.report.threshold.references_used : [] }, vista_atleta: R.athleteTexts(mine.report).split('\n') });
+        examples[key].informes.push({ tipo: type, revision_entrenador: { estado: [pub.report.review_status, pub.report.publication_status], hechos: pub.report.evidence.map(e => `${e.kind} · ${e.text} (${e.source})`), alertas: pub.report.coach_annex.alerts, datos_que_faltan: pub.report.missing.map(m => `${m.field}: ${m.reason}`).concat(pub.report.coach_annex.pending_data), metodo: pub.report.coach_annex.method, que_revisar: pub.report.coach_annex.review_criteria, referencias: pub.report.threshold ? pub.report.threshold.references_used : [], estimulo: pub.report.coach_annex.stimulus || null, cumplimiento: pub.report.coach_annex.compliance || null, trabajado: pub.report.coach_annex.worked ? { rows: pub.report.coach_annex.worked.rows, deviations: pub.report.coach_annex.worked.deviations } : null }, vista_atleta: R.athleteTexts(mine.report).split('\n') });
         const secret = JSON.stringify(mine) + JSON.stringify(pub);
         record(key, 0, `${type}: sin nota privada`, !secret.includes('NOTA PRIVADA'));
       }
@@ -103,9 +103,19 @@ async function main() {
           await page.waitForFunction(t => document.querySelector(`[data-rp-type="${t}"]`)?.getAttribute('aria-pressed') === 'true', type);
           const has = PLAN[key]().some(([t]) => t === type);
           const text = await page.$eval('#rpBody', el => el.innerText);
-          if (width === 390 && has) shown[`${key} · ${label}`] = text;
+          if (width === 390 && has) {
+            shown[`${key} · ${label}`] = text; // primera vista (20 segundos)
+            await page.evaluate(() => document.querySelectorAll('#rpBody details').forEach(d => { d.open = true; }));
+            shown[`${key} · ${label} · con detalles técnicos`] = await page.$eval('#rpBody', el => el.innerText);
+            await page.evaluate(() => document.querySelectorAll('#rpBody details').forEach(d => { d.open = false; }));
+          }
+          if (has && type === 'session') {
+            const order = await page.$$eval('#rpBody [data-rp-q]', els => els.map(e => e.dataset.rpQ));
+            record(key, width, 'sesión: título, estado y las cuatro preguntas en orden', (await page.$('#rpBody .rp-hero .rp-status')) && order.join(',') === 'queriamos,trabajado,conseguido,aprender', order.join(','));
+            record(key, width, 'sesión: detalles técnicos plegados al abrir', await page.$eval('#rpBody .rp-tech', d => !d.open));
+          }
           record(key, width, `${label}: ${has ? 'informe' : 'estado vacío explicado'}`, has ? /\S/.test(text) && !/Todavía no tienes/.test(text) : /Todavía no tienes informes/.test(text));
-          for (const s of await page.$$('#rpBody summary')) { await s.click(); await s.click(); }
+          for (const s of await page.$$('#rpBody summary')) { if (await s.isVisible()) { await s.click(); await s.click(); } }
           const sw = await page.evaluate(() => document.documentElement.scrollWidth);
           record(key, width, `${label}: sin desplazamiento lateral`, sw <= width, `${sw}`);
           const small = await page.$$eval('#mvReports button, #mvReports summary, #mvReports select', els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).map(e => e.textContent.trim().slice(0, 20)));
@@ -119,7 +129,9 @@ async function main() {
         // Cifras del guion (comprobación equivalente a 05_PRUEBA_MAQUETA sobre la implementación real).
         if (key === 'experimentado') {
           await page.click('[data-rp-type="session"]');
+          await page.evaluate(() => document.querySelectorAll('#rpBody details').forEach(d => { d.open = true; }));
           const s = await page.$eval('#rpBody', el => el.innerText);
+          record(key, width, 'sesión: 2 de 3 series dentro → 🟠 parcialmente conseguido', /Objetivo parcialmente conseguido/.test(s), s.match(/Objetivo[^\n]*/)?.[0] || '');
           record(key, width, 'sesión: 24 min de trabajo y 2 de 3 en el rango', /24 min/.test(s) && /2 de 3/.test(s));
           // Revisión PR 204 (caso 1): series mixtas descritas una a una; no se afirma cercanía a LT2.
           record(key, width, 'sesión: texto presentado describe las series y no afirma cercanía', /La 1\.ª y la 2\.ª serie quedaron dentro de la banda prevista para LT2/.test(s) && !/es compatible con ese objetivo/.test(s), s.match(/Buscábamos[^\n]*/)?.[0] || '');
@@ -187,6 +199,53 @@ async function main() {
         await ctx.close();
       }
     }
+    // ---------- Estados del objetivo (🟢 🟠 🔴 🔵 ⚪) ----------
+    // Informes de sesión de los escenarios ficticios construidos con el mismo modelo y la misma lista cerrada de campos
+    // (athleteView) que usa el servidor; se sirven a la app real para fotografiar cada estado en 360, 390 y 412 px.
+    {
+      const { SCENARIOS, session: sc } = require('./fixtures/informes-escenarios.cjs');
+      const pick = id => SCENARIOS.find(x => x[0] === id)[2]();
+      const naranja = sc({ title: 'Series LT2', meta: { threshold_link: 'LT2' }, reps: [{ p: 256, d: 480 }, { p: 255, d: 480 }, { p: 249, d: 480 }], range: { min: 252, max: 260 }, log: { status: 'completed', actual_duration_min: 50, rpe: 7 }, rpe_target: '7-8' });
+      const STATES = [['verde', pick('01')], ['naranja', naranja], ['rojo', pick('06')], ['azul', pick('10')], ['blanco', pick('13')]];
+      const views = STATES.map(([code, input], i) => ({ ...R.athleteView(R.buildSessionReport(input), null, { id: `estado-${code}`, revision: 1, published_at: '2027-01-02T09:00:00Z' }), period: { start: `2026-12-${String(10 + i).padStart(2, '0')}`, end: `2026-12-${String(10 + i).padStart(2, '0')}` } }));
+      for (const width of WIDTHS) {
+        const ctx = await browser.newContext({ viewport: { width, height: 820 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'es-ES', timezoneId: 'Europe/Madrid' });
+        await ctx.addCookies([{ name: 'rf_demo_user', value: 'u-experimentado', url: BASE }]);
+        await ctx.addInitScript(() => { sessionStorage.setItem('runflow_session_chosen', '1'); });
+        await ctx.route('**/api/v2/athlete/**', route => route.fulfill({ json: {} }));
+        await ctx.route('**/api/athlete/reports', route => route.fulfill({ json: { enabled: true, reports: views, notices: [] } }));
+        const page = await ctx.newPage();
+        const errors = []; page.on('pageerror', e => errors.push(String(e)));
+        await page.goto(`${BASE}/athlete`);
+        await page.waitForSelector('#mvToday .mv-intro', { timeout: 15000 });
+        await page.evaluate(() => window.RunflowReportsUI.open('session'));
+        await page.waitForSelector('#rpBody .rp-hero');
+        for (const v of views) {
+          const code = v.status.code;
+          await page.selectOption('#rpPick', v.id);
+          await page.waitForFunction(c => document.querySelector(`#rpBody .rp-st-${c}`), code);
+          const text = await page.$eval('#rpBody', el => el.innerText);
+          record(`estado-${code}`, width, `estado ${v.status.emoji} visible con su texto`, text.includes(v.status.label) && v.questions.every(q => text.includes(q.a)));
+          const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+          record(`estado-${code}`, width, 'sin desplazamiento lateral', sw <= width, `${sw}`);
+          const small = await page.$$eval('#mvReports button, #mvReports summary, #mvReports select', els => els.filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).map(e => e.textContent.trim().slice(0, 20)));
+          record(`estado-${code}`, width, 'controles de 44 px o más', !small.length, small.join(','));
+          if (width === 390) shown[`estado ${v.status.emoji} ${v.status.label}`] = text;
+          await page.screenshot({ path: path.join(OUT, `estado-${code}-${width}.png`), fullPage: true });
+          if (width === 390 && code === 'naranja') {
+            await page.evaluate(() => { document.querySelector('#rpBody .rp-tech').open = true; });
+            await page.screenshot({ path: path.join(OUT, `estado-${code}-${width}-detalles.png`), fullPage: true });
+          }
+        }
+        // La píldora abre la lección en «Aprender» (opcional; no cambia el cumplimiento).
+        await page.selectOption('#rpPick', 'estado-verde');
+        const pill = await page.$('#rpBody [data-mv-lesson]');
+        if (pill) { await pill.click(); const sheet = await page.waitForSelector('#mvLessonSheet', { timeout: 4000 }).catch(() => null); record('estado-verde', width, 'la píldora abre la lección en Aprender', sheet); if (width === 390 && sheet) await page.screenshot({ path: path.join(OUT, `estado-verde-${width}-leccion.png`) }); }
+        else record('estado-verde', width, 'la píldora abre la lección en Aprender', false, 'sin píldora');
+        record('estados', width, 'sin errores de página', !errors.length, errors.join(' | ').slice(0, 300));
+        await ctx.close();
+      }
+    }
     // ---------- Bandeja del entrenador ----------
     {
       // Un borrador pendiente de sensaciones para la captura (sesión sin valorar).
@@ -217,6 +276,16 @@ async function main() {
       await page.evaluate(id => window.RunflowCoachReports.openReport(id), marta.id);
       await page.waitForSelector('.crp-modal h2');
       await page.locator('.crp-modal').screenshot({ path: path.join(OUT, 'coach-revision-mes-publicado.png') });
+      const martaS = (await call('u-coach', 'GET', '/api/coach/reports?status=all&athlete_id=a-experimentado')).reports.find(r => r.type === 'session' && r.publication_status === 'published');
+      await page.evaluate(id => window.RunflowCoachReports.openReport(id), martaS.id);
+      await page.waitForSelector('.crp-modal h2');
+      const ctext = await page.$eval('.crp-modal', el => el.innerText);
+      record('coach', 1280, 'sesión: análisis técnico (estímulo, cinco dimensiones, regla)', /Estímulo y cumplimiento/i.test(ctext) && /Objetivo deportivo/i.test(ctext) && /pendientes de validación deportiva/i.test(ctext));
+      await page.locator('.crp-modal').screenshot({ path: path.join(OUT, 'coach-revision-sesion-estimulo.png') });
+      const martaW = (await call('u-coach', 'GET', '/api/coach/reports?status=all&athlete_id=a-experimentado')).reports.find(r => r.type === 'week');
+      await page.evaluate(id => window.RunflowCoachReports.openReport(id), martaW.id);
+      await page.waitForSelector('.crp-modal h2');
+      await page.locator('.crp-modal').screenshot({ path: path.join(OUT, 'coach-revision-semana-trabajado.png') });
       await page.evaluate(() => window.RunflowCoachReports.openNew());
       await page.waitForSelector('#crpObs .crp-row, #crpObs p');
       await page.selectOption('#crpAth', 'a-experimentado');
